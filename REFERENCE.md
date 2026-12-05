@@ -176,12 +176,15 @@ Not a quantifier. Marks the expectation optional: zero calls still pass `verify(
 | `MatchedBy(predicate)`                      | Custom predicate on the value                                                              |
 | `Capture(matcher=Anything)`                 | Matches `matcher` and records matched values (`.value`, `.values`)                         |
 | `TRUTHY` / `FALSY`                          | Truthy or falsy value                                                                      |
+| `IS_CALLABLE`                               | Callable value (`callable(value)`)                                                         |
 | `NAIVE_DATETIME` / `AWARE_DATETIME`         | Naive or timezone-aware `datetime`                                                         |
-| `Empty()` / `EMPTY`                         | Sized value with length zero                                                               |
+| `Empty()`                                   | Sized value with length zero                                                               |
 | `HasLen(expected)`                          | Length equals `expected`. `expected` may be a matcher                                      |
 | `In(container)`                             | Value is a member of `container`                                                           |
 | `Contains(item)`                            | Container holds `item`                                                                     |
 | `Includes(*items)`                          | Container holds every item                                                                 |
+| `AllItems(expected)`                        | Collection where every item matches `expected`                                             |
+| `AnyItems(expected)`                        | Collection where at least one item matches `expected`                                      |
 | `CollectionOf(expected)`                    | Same sequence, set, or mapping kind                                                        |
 | `SequenceOf(expected)`                      | Same sequence elements, in order                                                           |
 | `SetOf(expected)`                           | Same set elements                                                                          |
@@ -190,16 +193,19 @@ Not a quantifier. Marks the expectation optional: zero calls still pass `verify(
 | `PartialMapping(expected)`                  | Mapping contains the given pairs.                                                          |
 | `JsonOf(expected)`                          | JSON string/bytes whose decoded value equals `expected`                                    |
 | `PartialJson(expected)`                     | JSON string/bytes partially matching `expected` (`PartialMapping` / `Includes` / `Equals`) |
+| `IsJson()`                                  | Any valid JSON string, bytes, or bytearray                                                 |
 | `Namespace(**expected)`                     | Slots and instance attributes are exactly these.                                           |
 | `PartialNamespace(**expected)`              | Slots and instance attributes contain these. Extra ones are ignored.                       |
-| `Attr(*names)`                              | Object has every named attribute                                                           |
+| `HasAttrs(*names)`                          | Object has every named attribute                                                           |
+| `Attrs(**expected)`                         | Object attributes equal the given values via `getattr` (extra attributes are ignored)      |
 | `Range(left, right)`                        | Value is strictly inside the interval                                                      |
 | `LessThan` / `GreaterThan`                  | Strict ordering                                                                            |
 | `LessEquals` / `GreaterEquals`              | Inclusive ordering                                                                         |
 | `Approx(expected)`                          | Number close to `expected` (`math.isclose`)                                                |
 | `IsNow()`                                   | Datetime within `tolerance` of the current time                                            |
-| `IsUUID()` / `IS_UUID`                      | UUID or UUID string. `version` limits the accepted version                                 |
-| `IsDataclass()` / `IS_DATACLASS`            | Dataclass instance. `instance=False` matches a class or an instance                        |
+| `IsIsoDatetime()`                           | Valid ISO-8601 datetime string (`datetime.fromisoformat`)                                  |
+| `IsUUID()`                                  | UUID or UUID string. `version` limits the accepted version                                 |
+| `IsDataclass()`                             | Dataclass instance. `instance=False` matches a class or an instance                        |
 | `StartsWith` / `EndsWith`                   | String prefix or suffix                                                                    |
 | `Regex` / `RegexMatch`                      | `re.match` from the start of a string                                                      |
 | `RegexSearch`                               | `re.search` anywhere in a string                                                           |

@@ -34,51 +34,53 @@ if TYPE_CHECKING:
 
 
 class _AnyArgsSentinel:
-    """Sentinel matching any number of positional arguments.
-
-    Pass :data:`~dmock.ANY_ARGS` among the positional arguments of
-    :meth:`~dmock.DeclarativeMock.expect`.
-
-    Examples:
-        >>> from dmock import DeclarativeMock
-        >>> from dmock import ANY_ARGS, ANY_KWARGS
-        >>> class Service:
-        ...     def fetch(self, *args: object, **kwargs: object) -> str: ...
-        >>> mock = DeclarativeMock(Service)
-        >>> mock.expect("fetch", ANY_ARGS, ANY_KWARGS).returns("ok")
-        Expectation(fetch(ANY_ARGS, ANY_KWARGS))
-        >>> mock.fetch("a", "b", extra=1)
-        'ok'
-    """
+    """Sentinel type for :data:`~dmock.ANY_ARGS`."""
 
     def __repr__(self) -> str:
         return "ANY_ARGS"
 
 
 class _AnyKwargsSentinel:
-    """Sentinel matching any keyword arguments.
-
-    Pass :data:`~dmock.ANY_KWARGS` among the positional arguments of
-    :meth:`~dmock.DeclarativeMock.expect` (it is a sentinel, not a keyword).
-
-    Examples:
-        >>> from dmock import DeclarativeMock
-        >>> from dmock import ANY_KWARGS
-        >>> class Service:
-        ...     def fetch(self, key: str, **kwargs: object) -> str: ...
-        >>> mock = DeclarativeMock(Service)
-        >>> mock.expect("fetch", "a", ANY_KWARGS).returns("ok")
-        Expectation(fetch('a', ANY_KWARGS))
-        >>> mock.fetch("a", extra=1)
-        'ok'
-    """
+    """Sentinel type for :data:`~dmock.ANY_KWARGS`."""
 
     def __repr__(self) -> str:
         return "ANY_KWARGS"
 
 
 ANY_ARGS = _AnyArgsSentinel()
+"""Sentinel matching any number of positional arguments (including none).
+
+Pass :data:`~dmock.ANY_ARGS` among the positional arguments of
+:meth:`~dmock.DeclarativeMock.expect` or :meth:`~dmock.DeclarativeSpy.observe`.
+
+Examples:
+    >>> from dmock import ANY_ARGS, ANY_KWARGS, DeclarativeMock
+    >>> class Service:
+    ...     def fetch(self, *args: object, **kwargs: object) -> str: ...
+    >>> mock = DeclarativeMock(Service)
+    >>> mock.expect("fetch", ANY_ARGS, ANY_KWARGS).returns("ok")
+    Expectation(fetch(ANY_ARGS, ANY_KWARGS))
+    >>> mock.fetch("a", "b", extra=1)
+    'ok'
+"""
+
 ANY_KWARGS = _AnyKwargsSentinel()
+"""Sentinel matching any keyword arguments (including none).
+
+Pass :data:`~dmock.ANY_KWARGS` among the positional arguments of
+:meth:`~dmock.DeclarativeMock.expect` or :meth:`~dmock.DeclarativeSpy.observe`
+(it is a sentinel, not a keyword).
+
+Examples:
+    >>> from dmock import ANY_KWARGS, DeclarativeMock
+    >>> class Service:
+    ...     def fetch(self, key: str, **kwargs: object) -> str: ...
+    >>> mock = DeclarativeMock(Service)
+    >>> mock.expect("fetch", "a", ANY_KWARGS).returns("ok")
+    Expectation(fetch('a', ANY_KWARGS))
+    >>> mock.fetch("a", extra=1)
+    'ok'
+"""
 
 if TYPE_CHECKING:
     from typing import Any
@@ -292,21 +294,7 @@ class Matcher(ABC, _Base):
 
 
 class _AnythingMatcher(Matcher):
-    """Matches any single value. Use the :data:`~dmock.Anything` singleton.
-
-    ``Anything`` and ``Anything()`` are equivalent.
-
-    Examples:
-        >>> from dmock import DeclarativeMock
-        >>> from dmock import Anything
-        >>> class Service:
-        ...     def fetch(self, key: str) -> str: ...
-        >>> mock = DeclarativeMock(Service)
-        >>> mock.expect("fetch", Anything).returns("ok")
-        Expectation(fetch(Anything))
-        >>> mock.fetch("whatever")
-        'ok'
-    """
+    """Matcher type for the :data:`~dmock.Anything` singleton."""
 
     def matches(self, value: object, /) -> bool:
         """Return True for every `value`."""
@@ -321,29 +309,24 @@ class _AnythingMatcher(Matcher):
 
 
 Anything = _AnythingMatcher()
+"""Matches any single value.
+
+``Anything`` and ``Anything()`` are equivalent.
+
+Examples:
+    >>> from dmock import Anything, DeclarativeMock
+    >>> class Service:
+    ...     def fetch(self, key: str) -> str: ...
+    >>> mock = DeclarativeMock(Service)
+    >>> mock.expect("fetch", Anything).returns("ok")
+    Expectation(fetch(Anything))
+    >>> mock.fetch("whatever")
+    'ok'
+"""
 
 
 class _NeverMatcher(Matcher):
-    """Matches no value. Use the :data:`~dmock.Nothing` or :data:`~dmock.Never` singleton.
-
-    ``Never``, ``Never()``, ``Nothing``, and ``Nothing()`` are equivalent.
-    An expectation argument of ``Never`` does not match any call.
-
-    Examples:
-        >>> from dmock import DeclarativeMock
-        >>> from dmock import Never, Nothing
-        >>> Never is Nothing
-        True
-        >>> Never() is Never
-        True
-        >>> class Service:
-        ...     def fetch(self, key: str) -> str: ...
-        >>> mock = DeclarativeMock(Service)
-        >>> mock.expect("fetch", Never).returns("ok").maybe()
-        Expectation(fetch(Never))
-        >>> Never.matches("a")
-        False
-    """
+    """Matcher type for the :data:`~dmock.Nothing` and :data:`~dmock.Never` singletons."""
 
     def matches(self, value: object, /) -> bool:
         """Return False for every `value`."""
@@ -357,7 +340,37 @@ class _NeverMatcher(Matcher):
         return "Never"
 
 
-Nothing = Never = _NeverMatcher()
+Nothing = _NeverMatcher()
+"""Matches no value.
+
+``Nothing``, ``Nothing()``, ``Never``, and ``Never()`` are equivalent.
+An expectation argument of ``Nothing`` does not match any call.
+
+Examples:
+    >>> from dmock import DeclarativeMock, Never, Nothing
+    >>> Nothing is Never
+    True
+    >>> Nothing() is Nothing
+    True
+    >>> class Service:
+    ...     def fetch(self, key: str) -> str: ...
+    >>> mock = DeclarativeMock(Service)
+    >>> mock.expect("fetch", Nothing).returns("ok").maybe()
+    Expectation(fetch(Never))
+    >>> Nothing.matches("a")
+    False
+"""
+
+Never = Nothing
+"""Alias for :data:`~dmock.Nothing`; matches no value.
+
+Examples:
+    >>> from dmock import Never, Nothing
+    >>> Never is Nothing
+    True
+    >>> Never.matches("a")
+    False
+"""
 
 
 class Capture(Matcher):
@@ -723,20 +736,35 @@ Examples:
     'ok'
 """
 
+IS_CALLABLE = MatchedBy(callable)
+"""Matches any callable value (``callable(value)`` is ``True``).
+
+Examples:
+    >>> from dmock import DeclarativeMock, IS_CALLABLE
+    >>> IS_CALLABLE.matches(len)
+    True
+    >>> IS_CALLABLE.matches(42)
+    False
+    >>> class Service:
+    ...     def register(self, hook: object) -> str: ...
+    >>> mock = DeclarativeMock(Service)
+    >>> _ = mock.expect("register", IS_CALLABLE).returns("ok")
+    >>> mock.register(lambda: None)
+    'ok'
+"""
+
 
 class Empty(Matcher):
     """Matches a sized value whose length is zero.
 
     A value that is not :class:`collections.abc.Sized` does not match.
-    ``EMPTY`` is an :class:`Empty` matcher.
 
     Examples:
-        >>> from dmock import DeclarativeMock
-        >>> from dmock import EMPTY
+        >>> from dmock import DeclarativeMock, Empty
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
-        >>> mock.expect("fetch", EMPTY).returns("ok")
+        >>> mock.expect("fetch", Empty()).returns("ok")
         Expectation(fetch(Empty()))
         >>> mock.fetch("")
         'ok'
@@ -751,9 +779,6 @@ class Empty(Matcher):
 
     def __repr__(self) -> str:
         return "Empty()"
-
-
-EMPTY = Empty()
 
 
 class HasLen(Matcher):
@@ -891,6 +916,82 @@ class Includes(Matcher):
 
     def __repr__(self) -> str:
         return f"Includes({', '.join(map(repr, self._items))})"
+
+
+class AllItems(Matcher):
+    """Matches a collection whose every item matches `expected`.
+
+    A value that is not a :class:`collections.abc.Collection` does not match.
+
+    Args:
+        expected: Value or :class:`Matcher` every item must match.
+
+    Examples:
+        >>> from dmock import AllItems, DeclarativeMock, GreaterThan
+        >>> [1, 2, 3] == AllItems(GreaterThan(0))
+        True
+        >>> [1, -1, 3] == AllItems(GreaterThan(0))
+        False
+        >>> class Service:
+        ...     def process(self, ids: list[int]) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("process", AllItems(GreaterThan(0))).returns("ok")
+        Expectation(process(AllItems(GreaterThan(0))))
+        >>> mock.process([1, 2, 3])
+        'ok'
+    """
+
+    def __init__(self, expected: object, /) -> None:
+        self._expected = expected
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` is a collection whose every item matches `expected`."""
+        if not isinstance(value, Collection):
+            return False
+
+        value = cast("Collection[object]", value)
+        return all(self._expected == item for item in value)
+
+    def __repr__(self) -> str:
+        return f"AllItems({self._expected!r})"
+
+
+class AnyItems(Matcher):
+    """Matches a collection where at least one item matches `expected`.
+
+    A value that is not a :class:`collections.abc.Collection` does not match.
+
+    Args:
+        expected: Value or :class:`Matcher` at least one item must match.
+
+    Examples:
+        >>> from dmock import AnyItems, DeclarativeMock, GreaterThan
+        >>> [-1, 0, 5] == AnyItems(GreaterThan(0))
+        True
+        >>> [-1, 0] == AnyItems(GreaterThan(0))
+        False
+        >>> class Service:
+        ...     def process(self, ids: list[int]) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("process", AnyItems(GreaterThan(0))).returns("ok")
+        Expectation(process(AnyItems(GreaterThan(0))))
+        >>> mock.process([-1, 2])
+        'ok'
+    """
+
+    def __init__(self, expected: object, /) -> None:
+        self._expected = expected
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` is a collection with at least one matching item."""
+        if not isinstance(value, Collection):
+            return False
+
+        value = cast("Collection[object]", value)
+        return any(self._expected == item for item in value)
+
+    def __repr__(self) -> str:
+        return f"AnyItems({self._expected!r})"
 
 
 class CollectionOf(Matcher):
@@ -1345,6 +1446,37 @@ class PartialJson(_JsonParserMixin, Matcher):
         return f"PartialJson({self._expected!r})"
 
 
+class IsJson(_JsonParserMixin, Matcher):
+    """Matches any valid JSON string, bytes, or bytearray.
+
+    Values that are not ``str``, ``bytes``, or ``bytearray``, or that fail to
+    decode as valid JSON, do not match.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, IsJson
+        >>> '{"a": 1}' == IsJson()
+        True
+        >>> "[1, 2]" == IsJson()
+        True
+        >>> "not-json" == IsJson()
+        False
+        >>> class Service:
+        ...     def send(self, body: str) -> None: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("send", IsJson()).returns(None)
+        Expectation(send(IsJson()))
+        >>> mock.send('{"ok": true}')
+    """
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` decodes as valid JSON."""
+        _, ok = self._parse_json(value)
+        return ok
+
+    def __repr__(self) -> str:
+        return "IsJson()"
+
+
 class _InstanceAttributesMixin:
     """Shared lookup of slots and attributes stored on an instance."""
 
@@ -1505,7 +1637,7 @@ class PartialNamespace(_InstanceAttributesMixin, Matcher):
         return f"PartialNamespace({', '.join(f'{name}={item!r}' for name, item in self._expected.items())})"
 
 
-class Attr(Matcher):
+class HasAttrs(Matcher):
     """Matches an object that has every given attribute.
 
     A missing attribute does not match.
@@ -1514,16 +1646,15 @@ class Attr(Matcher):
         *attrs: Attribute names that must all be present.
 
     Examples:
-        >>> from dmock import DeclarativeMock
-        >>> from dmock import Attr
+        >>> from dmock import DeclarativeMock, HasAttrs
         >>> class Item:
         ...     name = "n"
         ...     kind = "book"
         >>> class Service:
         ...     def fetch(self, item: Item) -> str: ...
         >>> mock = DeclarativeMock(Service)
-        >>> mock.expect("fetch", Attr("name", "kind")).returns("ok")
-        Expectation(fetch(Attr('name', 'kind')))
+        >>> mock.expect("fetch", HasAttrs("name", "kind")).returns("ok")
+        Expectation(fetch(HasAttrs('name', 'kind')))
         >>> mock.fetch(Item())
         'ok'
     """
@@ -1536,7 +1667,53 @@ class Attr(Matcher):
         return all(hasattr(value, attr) for attr in self._attrs)
 
     def __repr__(self) -> str:
-        return f"Attr({', '.join(map(repr, self._attrs))})"
+        return f"HasAttrs({', '.join(map(repr, self._attrs))})"
+
+
+class Attrs(Matcher):
+    """Matches an object whose attributes equal the given values.
+
+    Looks up attributes via ``getattr``, so properties, class attributes,
+    slots, and instance attributes all match. Extra attributes are ignored.
+    A missing attribute does not match.
+
+    Args:
+        **expected: Attribute name-value pairs (values may be matchers).
+
+    Examples:
+        >>> from dmock import Attrs, DeclarativeMock, GreaterThan
+        >>> class Item:
+        ...     kind = "book"
+        ...
+        ...     @property
+        ...     def price(self) -> int:
+        ...         return 10
+        >>> Item() == Attrs(kind="book", price=GreaterThan(0))
+        True
+        >>> class Service:
+        ...     def fetch(self, item: Item) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("fetch", Attrs(kind="book")).returns("ok")
+        Expectation(fetch(Attrs(kind='book')))
+        >>> mock.fetch(Item())
+        'ok'
+    """
+
+    def __init__(self, /, **expected: object) -> None:
+        self._expected = expected
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether every expected attribute is present and equal."""
+        missing = object()
+        for name, expected in self._expected.items():
+            actual = getattr(value, name, missing)
+            if actual is missing or not bool(expected == actual):
+                return False
+
+        return True
+
+    def __repr__(self) -> str:
+        return f"Attrs({', '.join(f'{name}={item!r}' for name, item in self._expected.items())})"
 
 
 if TYPE_CHECKING:
@@ -1864,6 +2041,41 @@ class IsNow(Matcher):
         return f"IsNow(tolerance={self._tolerance!r})"
 
 
+class IsIsoDatetime(Matcher):
+    """Matches an ISO-8601 datetime string accepted by ``datetime.fromisoformat``.
+
+    A non-string value or invalid ISO-8601 string does not match.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, IsIsoDatetime
+        >>> "2026-12-05T20:00:00Z" == IsIsoDatetime()
+        True
+        >>> "not-a-date" == IsIsoDatetime()
+        False
+        >>> class Service:
+        ...     def log(self, ts: str) -> None: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("log", IsIsoDatetime()).returns(None)
+        Expectation(log(IsIsoDatetime()))
+        >>> mock.log("2026-12-05T20:00:00+00:00")
+    """
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` is a valid ISO-8601 datetime string."""
+        if not isinstance(value, str):
+            return False
+
+        try:
+            datetime.fromisoformat(value)
+        except ValueError:
+            return False
+
+        return True
+
+    def __repr__(self) -> str:
+        return "IsIsoDatetime()"
+
+
 class StartsWith(Matcher):
     """Matches a string that starts with `prefix`.
 
@@ -2096,29 +2308,6 @@ class IsUUID(Matcher):
         return f"IsUUID(version={self._version!r})"
 
 
-IS_UUID = IsUUID()
-"""Matches any :class:`uuid.UUID` or a string that parses as one.
-
-``version`` is omitted, so any UUID version matches.
-
-Examples:
-    >>> from uuid import uuid4
-    >>> from dmock import DeclarativeMock
-    >>> from dmock import IS_UUID
-    >>> uuid4() == IS_UUID
-    True
-    >>> "not-a-uuid" == IS_UUID
-    False
-    >>> class Service:
-    ...     def save(self, item_id: str) -> str: ...
-    >>> mock = DeclarativeMock(Service)
-    >>> mock.expect("save", IS_UUID).returns("ok")
-    Expectation(save(IsUUID(version=None)))
-    >>> mock.save(str(uuid4()))
-    'ok'
-"""
-
-
 class IsDataclass(Matcher):
     """Matches a dataclass instance, or a dataclass type.
 
@@ -2156,30 +2345,6 @@ class IsDataclass(Matcher):
 
     def __repr__(self) -> str:
         return f"IsDataclass(instance={self._instance})"
-
-
-IS_DATACLASS = IsDataclass()
-"""Matches a dataclass instance only.
-
-Examples:
-    >>> from dataclasses import dataclass
-    >>> from dmock import DeclarativeMock
-    >>> from dmock import IS_DATACLASS
-    >>> @dataclass
-    ... class Item:
-    ...     name: str
-    >>> Item("n") == IS_DATACLASS
-    True
-    >>> Item == IS_DATACLASS
-    False
-    >>> class Service:
-    ...     def save(self, item: Item) -> str: ...
-    >>> mock = DeclarativeMock(Service)
-    >>> mock.expect("save", IS_DATACLASS).returns("ok")
-    Expectation(save(IsDataclass(instance=True)))
-    >>> mock.save(Item("n"))
-    'ok'
-"""
 
 
 class Args(Matcher):
