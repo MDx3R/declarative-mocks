@@ -306,10 +306,13 @@ Look up the dmock source code and tests yourself, it's full of examples!
 
 ## Roadmap
 
-Nothing is planned for 0.6.0, feel free to suggest!
+Planned and under consideration for 0.6.0+:
 
+- **Scoped patching & callable mocks (`dpatch`)** - `with dpatch(...)` built on `unittest.mock.patch` for patching functions, class constructors, and module attributes with declarative expectations.
 - **Partial mocking on spies** - `spy.mock("method", *args, **kwargs)` to override specific methods on a `DeclarativeSpy` without executing the real implementation.
 - **Async observation checks** - `async def` predicates / `AsyncCheck` in `condition=` for `async def` methods on `DeclarativeSpy`.
+- **Detailed argument mismatch diffs** - pinpoint which argument or nested matcher key failed inside `UnexpectedCallError` candidates.
+- **Property observations on spies** - `spy.property(...)` to observe real property reads on `DeclarativeSpy`.
 - **Context manager & generator shortcuts** - `with` / `async with` and `yield` already work by returning an explicit context manager or generator object from `.returns(...)` / `.runs(...)`, but have no dedicated DSL shortcuts yet.
 - **Other test runners (low priority)** - unittest and similar runners do not verify mocks on teardown the way the pytest plugin does.
 

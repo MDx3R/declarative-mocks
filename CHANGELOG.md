@@ -5,11 +5,13 @@ All notable changes to this project are documented in this file.
 ## [0.5.1] - 2026-12-05
 
 - **Breaking**: Flatten the public API back into the root `dmock` module; remove the public `dmock.matchers`, `dmock.exceptions`, and `dmock.checks` subpackages.
+- **Breaking**: Rename `Attr` to `HasAttrs` and add `Attrs(**expected)` for attribute value matching via `getattr` (supports properties, class attributes, slots, and instance attributes).
+- **Breaking**: Remove duplicate `UPPER_CASE` aliases `EMPTY`, `IS_UUID`, and `IS_DATACLASS` in favor of `Empty()`, `IsUUID()`, and `IsDataclass()`.
 - Add `UnexpectedObservationError` (subclass of `DeclarativeMockError`) with diagnostic messages and call history when `DeclarativeSpy` `.returns()`, `.raises()`, or `.condition()` checks fail.
 - Fix `DeclarativeSpy` dispatch to distinguish return values from raised exceptions (e.g., `.returns(Anything())` now fails when the real method raises, and `.raises(ValueError)` fails when a `ValueError` instance is returned).
+- Add `match=` regex parameter to `Observation.raises(exc, *, match=None, condition=None, repeat=1)` and `strict=True` mode to `DeclarativeSpy(obj, *, strict=False)` / `dspy(obj, *, strict=False)`.
 - Raise `ConfigurationError` when `ANY_ARGS` is combined with explicit positional arguments or `ANY_KWARGS` is combined with explicit keyword arguments.
-- Add `Capture` matcher to record matched values (`.value`, `.values`, `.has_value`) for later assertions.
-- Add `JsonOf` and `PartialJson` matchers to match decoded JSON strings/bytes against objects, arrays, scalars, and nested matchers.
+- Add `Capture`, `JsonOf`, `PartialJson`, `IsJson`, `IsIsoDatetime`, `AllItems`, `AnyItems`, and `IS_CALLABLE` matchers.
 - Restructure and clarify `README.md` usage examples and update the roadmap.
 
 ## [0.5.0] - 2026-11-26
