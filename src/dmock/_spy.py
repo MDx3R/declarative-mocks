@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Generic, final, overload
 from dmock._exceptions import (
     BlockedCallError,
     ConfigurationError,
-    DeclarativeMockError,
     NoMatchingCallError,
+    UnexpectedObservationError,
     UnsatisfiedObservationError,
 )
 from dmock._interaction import Interaction, Mediator
@@ -339,10 +339,10 @@ class DeclarativeSpy(Generic[T], _Base):
                 try:
                     result = await attr(*args, **kwargs)
                 except BaseException as exc:
-                    self.__dispatch(name, exc, *args, **kwargs)
+                    self.__dispatch(name, exc, True, args, kwargs)
                     raise
                 else:
-                    self.__dispatch(name, result, *args, **kwargs)
+                    self.__dispatch(name, result, False, args, kwargs)
                     return result
 
             return async_dispatcher
@@ -354,21 +354,26 @@ class DeclarativeSpy(Generic[T], _Base):
                 try:
                     result = attr(*args, **kwargs)
                 except BaseException as exc:
-                    self.__dispatch(name, exc, *args, **kwargs)
+                    self.__dispatch(name, exc, True, args, kwargs)
                     raise
                 else:
-                    self.__dispatch(name, result, *args, **kwargs)
+                    self.__dispatch(name, result, False, args, kwargs)
                     return result
 
             return dispatcher
 
         # NOTE: should be unreachable as long as observe raises on a non-callable
-        return attr
+        return attr  # pragma: no cover
 
     # -- Internal dispatch --
 
     def __dispatch(
-        self, name: str, result: object, /, *args: object, **kwargs: object
+        self,
+        name: str,
+        result: object,
+        raised: bool,
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
     ) -> None:
         call = RecordedCall(name, args, dict(kwargs))
         self.__calls.append(call)
@@ -382,7 +387,7 @@ class DeclarativeSpy(Generic[T], _Base):
         if blocked:
             raise BlockedCallError(call, exp, blocked, self.__calls)
 
-        self.__apply_outcome(exp.consume(), name, result, args, kwargs)
+        self.__apply_outcome(exp.consume(), call, result, raised=raised)
 
     def __lookup_observation(
         self,
@@ -397,61 +402,43 @@ class DeclarativeSpy(Generic[T], _Base):
 
         return _ObservationLookup(None, candidates)
 
-    def __apply_outcome(  # noqa: C901, PLR0912
+    def __apply_outcome(
         self,
         outcome: Outcome,
-        name: str,
+        call: RecordedCall,
         result: object,
-        args: tuple[object, ...],
-        kwargs: dict[str, object],
+        *,
+        raised: bool,
     ) -> None:
         condition: Callable[[object], bool]
         match outcome:
             case ReturnOutcome():
-                if not result == outcome.value:
-                    # TODO: add exception
-                    raise DeclarativeMockError()
-
+                self.__check_return(call, outcome.value, result, raised=raised)
                 return
             case RaiseOutcome():
-                exc = outcome.exception
-                if isinstance(exc, type):
-                    if not isinstance(result, exc):
-                        # TODO: add exception
-                        raise DeclarativeMockError()
-                elif not (isinstance(result, type(exc)) and str(result) == str(exc)):
-                    # TODO: add exception
-                    raise DeclarativeMockError()
-
+                self.__check_raise(call, outcome.exception, result, raised=raised)
                 return
             case ReturnCheck():
-                if not result == outcome.value:
-                    # TODO: add exception
-                    raise DeclarativeMockError()
-
-                if outcome.func is None:
-                    return
+                self.__check_return(call, outcome.value, result, raised=raised)
+                if outcome.func is None:  # pragma: no cover
+                    # NOTE: should be unreachable because .returns() without
+                    # condition constructs ReturnOutcome instead.
+                    raise AssertionError("Expected condition callable to be set")
 
                 condition = outcome.func
             case RaiseCheck():
-                exc = outcome.exception
-                if isinstance(exc, type):
-                    if not isinstance(result, exc):
-                        # TODO: add exception
-                        raise DeclarativeMockError()
-                elif not (isinstance(result, type(exc)) and str(result) == str(exc)):
-                    # TODO: add exception
-                    raise DeclarativeMockError()
-
-                if outcome.func is None:
-                    return
+                self.__check_raise(call, outcome.exception, result, raised=raised)
+                if outcome.func is None:  # pragma: no cover
+                    # NOTE: should be unreachable because .raises() without
+                    # condition constructs RaiseOutcome instead.
+                    raise AssertionError("Expected condition callable to be set")
 
                 condition = outcome.func
             case ConditionCheck():
                 condition = outcome.func
             case DefaultOutcome():
                 return
-            case _:
+            case _:  # pragma: no cover
                 raise AssertionError(
                     f"Expected code to be unreachable, but got: {outcome}"
                 )
@@ -459,8 +446,62 @@ class DeclarativeSpy(Generic[T], _Base):
         if condition(result):
             return
 
-        # TODO: add exception
-        raise DeclarativeMockError()
+        raise UnexpectedObservationError(
+            call,
+            f"condition failed for {result!r}",
+            self.__calls,
+        )
+
+    def __check_return(
+        self,
+        call: RecordedCall,
+        expected: object,
+        result: object,
+        *,
+        raised: bool,
+    ) -> None:
+        if raised:
+            raise UnexpectedObservationError(
+                call,
+                f"expected return {expected!r}, but raised {result!r}",
+                self.__calls,
+            )
+
+        if not result == expected:
+            raise UnexpectedObservationError(
+                call,
+                f"expected return {expected!r}, got {result!r}",
+                self.__calls,
+            )
+
+    def __check_raise(
+        self,
+        call: RecordedCall,
+        expected: BaseException | type[BaseException],
+        result: object,
+        *,
+        raised: bool,
+    ) -> None:
+        if not raised:
+            raise UnexpectedObservationError(
+                call,
+                f"expected raise {expected!r}, but returned {result!r}",
+                self.__calls,
+            )
+
+        if isinstance(expected, type):
+            if not isinstance(result, expected):
+                raise UnexpectedObservationError(
+                    call,
+                    f"expected raise {expected.__name__}, got {result!r}",
+                    self.__calls,
+                )
+        elif not (isinstance(result, type(expected)) and str(result) == str(expected)):
+            raise UnexpectedObservationError(
+                call,
+                f"expected raise {expected!r}, got {result!r}",
+                self.__calls,
+            )
 
     def __spec_attribute_name(self, name: object) -> str:
         """Return the spec attribute name for a string or callable."""

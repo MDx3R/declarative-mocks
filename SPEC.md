@@ -49,9 +49,9 @@ When the quantifier allows more calls than there are outcomes, the **last** outc
 
 `DeclarativeSpy` executes the real method first, then checks the observed return value or raised exception against the next slot:
 
-- **returns(value, \*, condition=None, repeat=1)** - asserts that the real call returned a value equal to `value` (`actual == value`) and, if `condition` is given, that `condition(actual)` returns truthy. Raises `DeclarativeMockError` on mismatch; otherwise returns the real value.
-- **raises(exc, \*, condition=None, repeat=1)** - asserts that the real call raised `exc` (checked with `isinstance` for a type, or matching type and `str(actual) == str(exc)` for an instance) and, if `condition` is given, that `condition(actual)` returns truthy. Raises `DeclarativeMockError` on mismatch; otherwise re-raises the original exception.
-- **condition(func, \*, repeat=1)** - calls `func(result)` with the real return value or raised exception and asserts it returns truthy. Raises `DeclarativeMockError` if falsy; otherwise returns the real value or re-raises the original exception.
+- **returns(value, \*, condition=None, repeat=1)** - asserts that the real call returned (and did not raise) a value equal to `value` (`actual == value`) and, if `condition` is given, that `condition(actual)` returns truthy. Raises `UnexpectedObservationError` on mismatch; otherwise returns the real value.
+- **raises(exc, \*, condition=None, repeat=1)** - asserts that the real call raised `exc` (checked with `isinstance` for a type, or matching type and `str(actual) == str(exc)` for an instance) and, if `condition` is given, that `condition(actual)` returns truthy. Raises `UnexpectedObservationError` on mismatch; otherwise re-raises the original exception.
+- **condition(func, \*, repeat=1)** - calls `func(result)` with the real return value or raised exception and asserts it returns truthy. Raises `UnexpectedObservationError` if falsy; otherwise returns the real value or re-raises the original exception.
 - **No explicit check** - records the call and counts toward the quantifier without checking the return value or exception.
 
 ## Property stubs

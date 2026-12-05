@@ -308,6 +308,9 @@ Look up the dmock source code and tests yourself, it's full of examples!
 
 Nothing is planned for 0.6.0, feel free to suggest!
 
+- **Partial mocking on spies** - `spy.mock("method", *args, **kwargs)` to override specific methods on a `DeclarativeSpy` without executing the real implementation.
+- **Async observation checks** - `async def` predicates / `AsyncCheck` in `condition=` for `async def` methods on `DeclarativeSpy`.
+- **Context manager & generator shortcuts** - `with` / `async with` and `yield` already work by returning an explicit context manager or generator object from `.returns(...)` / `.runs(...)`, but have no dedicated DSL shortcuts yet.
 - **Other test runners (low priority)** - unittest and similar runners do not verify mocks on teardown the way the pytest plugin does.
 
 Other ideas belong in GitHub Issues.

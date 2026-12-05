@@ -5,7 +5,7 @@ Catalog of the **public** DSL (everything is exported from `dmock`):
 - **Core**: `DeclarativeMock`, `DeclarativeSpy`, `Expectation`, `Observation`, `dmock`, `dspy`, `in_order`
 - **Checks**: `Check`, `CheckAnd`, `CheckNot`, `CheckOr`
 - **Matchers**: `Matcher`, `ANY_ARGS`, `ANY_KWARGS`, and every matcher in the table below
-- **Exceptions**: `DeclarativeMockError`, `UnexpectedCallError`, `UnsatisfiedExpectationError`, `UnsatisfiedObservationError`, `ConfigurationError`
+- **Exceptions**: `DeclarativeMockError`, `UnexpectedCallError`, `UnexpectedObservationError`, `UnsatisfiedExpectationError`, `UnsatisfiedObservationError`, `ConfigurationError`
 
 ## Main types
 
@@ -99,15 +99,15 @@ Raises `AttributeError` if `name` is not on the wrapped object. Raises `Configur
 
 ### `… .returns(value, *, condition=None, repeat=1)`
 
-Asserts that the real call returned a value equal to `value` (`actual == value`). If `condition` is provided, calls `condition(actual)` after `value` matches and asserts it returns truthy. Raises `DeclarativeMockError` if the real call raised, returned a different value, or `condition` returned falsy; otherwise returns the real value. `repeat` works as on `Expectation.returns`.
+Asserts that the real call returned (and did not raise) a value equal to `value` (`actual == value`). If `condition` is provided, calls `condition(actual)` after `value` matches and asserts it returns truthy. Raises `UnexpectedObservationError` if the real call raised, returned a different value, or `condition` returned falsy; otherwise returns the real value. `repeat` works as on `Expectation.returns`.
 
 ### `… .raises(exc, *, condition=None, repeat=1)`
 
-Asserts that the real call raised `exc` (type checked via `isinstance`, or instance checked via matching type and `str(actual) == str(exc)`). If `condition` is provided, calls `condition(actual_exc)` after `exc` matches. Raises `DeclarativeMockError` on mismatch; otherwise re-raises the real exception. `repeat` works as on `Expectation.raises`.
+Asserts that the real call raised `exc` (type checked via `isinstance`, or instance checked via matching type and `str(actual) == str(exc)`). If `condition` is provided, calls `condition(actual_exc)` after `exc` matches. Raises `UnexpectedObservationError` on mismatch; otherwise re-raises the real exception. `repeat` works as on `Expectation.raises`.
 
 ### `… .condition(func, *, repeat=1)`
 
-Calls `func(result)` with the real return value or raised exception and asserts it returns truthy. Raises `DeclarativeMockError` if falsy; otherwise returns the real value or re-raises the real exception. `repeat` works as on `Expectation.returns`.
+Calls `func(result)` with the real return value or raised exception and asserts it returns truthy. Raises `UnexpectedObservationError` if falsy; otherwise returns the real value or re-raises the real exception. `repeat` works as on `Expectation.returns`.
 
 ### `… .observe(name, /, *args, **kwargs)`
 
@@ -296,8 +296,9 @@ Under pytest this check runs when the test finishes for both mocks and spies. An
 
 | Exception                     | When raised                                                                                                                                                                                                                        |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DeclarativeMockError`        | Base type for the public errors below; also raised by `DeclarativeSpy` when a `.returns()`, `.raises()`, or `.condition()` check fails                                                                                             |
+| `DeclarativeMockError`        | Base type for all public errors below                                                                                                                                                                                              |
 | `UnexpectedCallError`         | A method is called without a matching registered interaction, or a `never()` interaction matches, or all matching interactions are exhausted                                                                                       |
+| `UnexpectedObservationError`  | `DeclarativeSpy` real call violates a `.returns()`, `.raises()`, or `.condition()` observation check                                                                                                                               |
 | `UnsatisfiedExpectationError` | `DeclarativeMock.verify()` finds one or more expectations not satisfied                                                                                                                                                            |
 | `UnsatisfiedObservationError` | `DeclarativeSpy.verify()` finds one or more observations not satisfied                                                                                                                                                             |
 | `ConfigurationError`          | Invalid setup: conflicting quantifiers, reserved DSL names, `expect`/`property` clash, cycles in `not_before`, `repeat < 1`, non-instance/non-callable on spy, `ANY_ARGS`/`ANY_KWARGS` mixed with explicit positional/keyword args |

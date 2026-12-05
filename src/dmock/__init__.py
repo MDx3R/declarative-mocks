@@ -9,6 +9,7 @@ from dmock._exceptions import (
     ConfigurationError,
     DeclarativeMockError,
     UnexpectedCallError,
+    UnexpectedObservationError,
     UnsatisfiedExpectationError,
     UnsatisfiedObservationError,
 )
@@ -141,6 +142,7 @@ __all__ = [
     "SetOf",
     "StartsWith",
     "UnexpectedCallError",
+    "UnexpectedObservationError",
     "UnsatisfiedExpectationError",
     "UnsatisfiedObservationError",
     "dmock",

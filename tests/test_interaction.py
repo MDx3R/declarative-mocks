@@ -882,3 +882,17 @@ class TestSpyChecksAndMediation:
         assert list(leaf.requires) == [left, right]
         with pytest.raises(ConfigurationError):
             root.not_before(leaf)
+
+    def test_not_before_traverses_diamond_graph_without_cycle(self) -> None:
+        # Arrange
+        root = make("root")
+        left = make("left").not_before(root)
+        right = make("right").not_before(root)
+        leaf = make("leaf").not_before(left, right)
+        other = make("other")
+
+        # Act
+        other.not_before(leaf)
+
+        # Assert
+        assert list(other.requires) == [leaf]

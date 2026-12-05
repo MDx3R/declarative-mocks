@@ -22,6 +22,7 @@ from dmock._exceptions import (
     DeclarativeMockError,
     NoMatchingCallError,
     UnexpectedCallError,
+    UnexpectedObservationError,
     UnsatisfiedObservationError,
 )
 from dmock._interaction import in_order
@@ -245,8 +246,65 @@ class TestBasicDispatch:
         spy.observe("do_something").raises(ValueError, condition=lambda _: False)
 
         # Act & Assert
-        with pytest.raises(DeclarativeMockError):
+        with pytest.raises(UnexpectedObservationError, match="condition failed"):
             spy.do_something()
+
+    def test_raises_instance_with_condition_passes_and_fails(self) -> None:
+        # Arrange
+        def capture(exc: Any) -> bool:
+            return isinstance(exc, ValueError)
+
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").raises(ValueError("boom"), condition=capture).once()
+
+        # Act & Assert
+        with pytest.raises(ValueError, match="boom"):
+            spy.do_something()
+
+        spy.verify()
+
+    def test_raises_instance_mismatch_with_condition_raises_observation_error(
+        self,
+    ) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").raises(
+            ValueError("wrong"), condition=lambda _: True
+        )
+
+        # Act & Assert
+        with pytest.raises(
+            UnexpectedObservationError, match=r"expected raise ValueError\('wrong'\)"
+        ):
+            spy.do_something()
+
+    def test_returns_anything_when_real_method_raises_fails(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").returns(Anything())
+
+        # Act & Assert
+        with pytest.raises(
+            UnexpectedObservationError,
+            match=r"expected return Anything, but raised ValueError\('boom'\)",
+        ):
+            spy.do_something()
+
+    def test_raises_when_real_method_returns_exception_object_fails(self) -> None:
+        # Arrange
+        class ReturningExc:
+            def make_exc(self) -> ValueError:
+                return ValueError("not raised")
+
+        spy = DeclarativeSpy(ReturningExc())
+        spy.observe("make_exc").raises(ValueError)
+
+        # Act & Assert
+        with pytest.raises(
+            UnexpectedObservationError,
+            match=r"expected raise <class 'ValueError'>, but returned ValueError\('not raised'\)",
+        ):
+            spy.make_exc()
 
     def test_condition_checks_configured_condition(self) -> None:
         # Arrange
@@ -699,6 +757,26 @@ class TestErrorDiagnostics:
             "  Observation(greet('ada')) - expected at least 2 call(s), got 1\n"
             "Call history:\n"
             "  1. greet('ada')"
+        )
+
+    def test_unexpected_observation_error_includes_call_history(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("process_order", 1).returns("ok").once()
+        spy.observe("process_order", 2).returns("expected_other").once()
+        spy.process_order(1)
+
+        # Act
+        with pytest.raises(UnexpectedObservationError) as exc_info:
+            spy.process_order(2)
+
+        # Assert
+        assert str(exc_info.value) == (
+            "Unexpected observation for process_order(2): "
+            "expected return 'expected_other', got 'fail'\n"
+            "Call history:\n"
+            "  1. process_order(1)\n"
+            "  2. process_order(2)"
         )
 
 

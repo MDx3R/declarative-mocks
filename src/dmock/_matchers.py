@@ -1158,7 +1158,7 @@ class _InstanceAttributesMixin:
         namespace = self._namespace(value)
         names.update(namespace)
 
-        if namespace and not names:
+        if not names:
             return {}
 
         missing = object()

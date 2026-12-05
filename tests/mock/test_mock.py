@@ -236,6 +236,20 @@ class TestWhitelistProxy:
         # Assert
         assert cls is not None
 
+    def test_dunder_attribute_delegates_to_internal_mock(self) -> None:
+        # Arrange
+        class WithCustomDunder:
+            def __custom__(self) -> str:
+                return "ok"
+
+        mock = DeclarativeMock(WithCustomDunder)
+
+        # Act
+        dunder = mock.__custom__
+
+        # Assert
+        assert callable(dunder)
+
 
 # ---------------------------------------------------------------------------
 # Order and selection (per-name)
@@ -832,6 +846,21 @@ class TestAsyncDispatch:
         # Act & Assert
         with pytest.raises(UnexpectedCallError):
             await mock.aprocess_order(1)
+
+    async def test_sync_method_runs_async_callable_returns_awaitable(self) -> None:
+        # Arrange
+        async def async_fn(order_id: int) -> str:
+            return f"async-{order_id}"
+
+        mock = DeclarativeMock(MyService)
+        mock.expect("process_order", 7).runs(async_fn)
+
+        # Act
+        result = mock.process_order(7)
+
+        # Assert
+        assert inspect.isawaitable(result)
+        assert await result == "async-7"
 
 
 # ---------------------------------------------------------------------------
