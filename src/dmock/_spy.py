@@ -1,10 +1,19 @@
 from __future__ import annotations
 
 import inspect
+import re
 from dataclasses import dataclass
 from functools import wraps
 from typing import TYPE_CHECKING, Generic, final, overload
 
+from dmock._exceptions import (
+    BlockedCallError,
+    ConfigurationError,
+    NoMatchingCallError,
+    UnexpectedObservationError,
+    UnregisteredCallError,
+    UnsatisfiedObservationError,
+)
 from dmock._interaction import Interaction, Mediator
 from dmock._protocols import T
 from dmock._registry import SpyRegistry
@@ -17,13 +26,6 @@ from dmock._types import (
     ReturnCheck,
     ReturnOutcome,
 )
-from dmock.exceptions._exceptions import (
-    BlockedCallError,
-    ConfigurationError,
-    DeclarativeMockError,
-    NoMatchingCallError,
-    UnsatisfiedObservationError,
-)
 
 
 if TYPE_CHECKING:
@@ -31,13 +33,13 @@ if TYPE_CHECKING:
     from typing import Any, Concatenate, Never, Self
 
     from dmock._interaction import Expectation, Observation
+    from dmock._matchers import (
+        _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
+        _AnyKwargsSentinel,  # pyright: ignore[reportPrivateUsage]
+    )
     from dmock._protocols import P, R
     from dmock._types import (
         Outcome,
-    )
-    from dmock.matchers._matchers import (
-        _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
-        _AnyKwargsSentinel,  # pyright: ignore[reportPrivateUsage]
     )
 
     class _Base(Any):  # type: ignore[misc]
@@ -95,8 +97,7 @@ class DeclarativeSpy(Generic[T], _Base):
             name (``observe`` or ``verify``).
 
     Examples:
-        >>> from dmock import DeclarativeSpy
-        >>> from dmock.matchers import AnythingOfType
+        >>> from dmock import AnythingOfType, DeclarativeSpy
         >>> class Service:
         ...     def fetch(self, key: str) -> str:
         ...         return key.upper()
@@ -126,17 +127,18 @@ class DeclarativeSpy(Generic[T], _Base):
     """
 
     @overload
-    def __new__(cls, obj: type[T], /) -> Never: ...
+    def __new__(cls, obj: type[T], /, *, strict: bool = False) -> Never: ...
     @overload
-    def __new__(cls, obj: T, /) -> Self: ...
-    def __new__(cls, obj: T | type[T], /) -> Self:
+    def __new__(cls, obj: T, /, *, strict: bool = False) -> Self: ...
+    def __new__(cls, obj: T | type[T], /, *, strict: bool = False) -> Self:
         return object.__new__(cls)
 
-    def __init__(self, obj: T, /) -> None:
+    def __init__(self, obj: T, /, *, strict: bool = False) -> None:
         if isinstance(obj, type):
             raise ConfigurationError(f"Object {obj!r} has to be an instance, not type.")
 
         self.__obj = obj
+        self.__strict = strict
         colliding = sorted(name for name in _RESERVED_DSL_NAMES if hasattr(obj, name))
         if colliding:
             names = ", ".join(repr(name) for name in colliding)
@@ -303,8 +305,7 @@ class DeclarativeSpy(Generic[T], _Base):
                 and includes the call history when any calls were dispatched.
 
         Examples:
-            >>> from dmock import DeclarativeSpy
-            >>> from dmock.exceptions import UnsatisfiedObservationError
+            >>> from dmock import DeclarativeSpy, UnsatisfiedObservationError
             >>> class Service:
             ...     def fetch(self, key: str) -> str:
             ...         return key.upper()
@@ -330,7 +331,7 @@ class DeclarativeSpy(Generic[T], _Base):
     def __getattr__(self, name: str) -> Any:
         attr = getattr(self.__obj, name)  # AttributeError if not on spec
         if name not in self.__hooked:
-            return attr
+            return self.__unhooked_attr(name, attr)
 
         if inspect.iscoroutinefunction(attr) or inspect.iscoroutinefunction(
             getattr(attr, "__call__", None)  # noqa: B004
@@ -341,10 +342,10 @@ class DeclarativeSpy(Generic[T], _Base):
                 try:
                     result = await attr(*args, **kwargs)
                 except BaseException as exc:
-                    self.__dispatch(name, exc, *args, **kwargs)
+                    self.__dispatch(name, exc, True, args, kwargs)
                     raise
                 else:
-                    self.__dispatch(name, result, *args, **kwargs)
+                    self.__dispatch(name, result, False, args, kwargs)
                     return result
 
             return async_dispatcher
@@ -356,21 +357,36 @@ class DeclarativeSpy(Generic[T], _Base):
                 try:
                     result = attr(*args, **kwargs)
                 except BaseException as exc:
-                    self.__dispatch(name, exc, *args, **kwargs)
+                    self.__dispatch(name, exc, True, args, kwargs)
                     raise
                 else:
-                    self.__dispatch(name, result, *args, **kwargs)
+                    self.__dispatch(name, result, False, args, kwargs)
                     return result
 
             return dispatcher
 
         # NOTE: should be unreachable as long as observe raises on a non-callable
-        return attr
+        return attr  # pragma: no cover
 
     # -- Internal dispatch --
 
+    def __unhooked_attr(self, name: str, attr: Any) -> Any:
+        if (
+            self.__strict
+            and callable(attr)
+            and not (name.startswith("__") and name.endswith("__"))
+        ):
+            raise UnregisteredCallError(name, self.__calls)
+
+        return attr
+
     def __dispatch(
-        self, name: str, result: object, /, *args: object, **kwargs: object
+        self,
+        name: str,
+        result: object,
+        raised: bool,
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
     ) -> None:
         call = RecordedCall(name, args, dict(kwargs))
         self.__calls.append(call)
@@ -384,7 +400,7 @@ class DeclarativeSpy(Generic[T], _Base):
         if blocked:
             raise BlockedCallError(call, exp, blocked, self.__calls)
 
-        self.__apply_outcome(exp.consume(), name, result, args, kwargs)
+        self.__apply_outcome(exp.consume(), call, result, raised=raised)
 
     def __lookup_observation(
         self,
@@ -399,52 +415,38 @@ class DeclarativeSpy(Generic[T], _Base):
 
         return _ObservationLookup(None, candidates)
 
-    def __apply_outcome(  # noqa: C901, PLR0912
+    def __apply_outcome(
         self,
         outcome: Outcome,
-        name: str,
+        call: RecordedCall,
         result: object,
-        args: tuple[object, ...],
-        kwargs: dict[str, object],
+        *,
+        raised: bool,
     ) -> None:
         condition: Callable[[object], bool]
         match outcome:
             case ReturnOutcome():
-                if not result == outcome.value:
-                    # TODO: add exception
-                    raise DeclarativeMockError()
-
+                self.__check_return(call, outcome.value, result, raised=raised)
                 return
             case RaiseOutcome():
-                exc = outcome.exception
-                if isinstance(exc, type):
-                    if not isinstance(result, exc):
-                        # TODO: add exception
-                        raise DeclarativeMockError()
-                elif not (isinstance(result, type(exc)) and str(result) == str(exc)):
-                    # TODO: add exception
-                    raise DeclarativeMockError()
-
+                self.__check_raise(call, outcome.exception, result, raised=raised)
                 return
             case ReturnCheck():
-                if not result == outcome.value:
-                    # TODO: add exception
-                    raise DeclarativeMockError()
-
-                if outcome.func is None:
-                    return
+                self.__check_return(call, outcome.value, result, raised=raised)
+                if outcome.func is None:  # pragma: no cover
+                    # NOTE: should be unreachable because .returns() without
+                    # condition constructs ReturnOutcome instead.
+                    raise AssertionError("Expected condition callable to be set")
 
                 condition = outcome.func
             case RaiseCheck():
-                exc = outcome.exception
-                if isinstance(exc, type):
-                    if not isinstance(result, exc):
-                        # TODO: add exception
-                        raise DeclarativeMockError()
-                elif not (isinstance(result, type(exc)) and str(result) == str(exc)):
-                    # TODO: add exception
-                    raise DeclarativeMockError()
-
+                self.__check_raise(
+                    call,
+                    outcome.exception,
+                    result,
+                    raised=raised,
+                    match=outcome.match,
+                )
                 if outcome.func is None:
                     return
 
@@ -453,7 +455,7 @@ class DeclarativeSpy(Generic[T], _Base):
                 condition = outcome.func
             case DefaultOutcome():
                 return
-            case _:
+            case _:  # pragma: no cover
                 raise AssertionError(
                     f"Expected code to be unreachable, but got: {outcome}"
                 )
@@ -461,8 +463,70 @@ class DeclarativeSpy(Generic[T], _Base):
         if condition(result):
             return
 
-        # TODO: add exception
-        raise DeclarativeMockError()
+        raise UnexpectedObservationError(
+            call,
+            f"condition failed for {result!r}",
+            self.__calls,
+        )
+
+    def __check_return(
+        self,
+        call: RecordedCall,
+        expected: object,
+        result: object,
+        *,
+        raised: bool,
+    ) -> None:
+        if raised:
+            raise UnexpectedObservationError(
+                call,
+                f"expected return {expected!r}, but raised {result!r}",
+                self.__calls,
+            )
+
+        if not result == expected:
+            raise UnexpectedObservationError(
+                call,
+                f"expected return {expected!r}, got {result!r}",
+                self.__calls,
+            )
+
+    def __check_raise(
+        self,
+        call: RecordedCall,
+        expected: BaseException | type[BaseException],
+        result: object,
+        *,
+        raised: bool,
+        match: str | re.Pattern[str] | None = None,
+    ) -> None:
+        if not raised:
+            raise UnexpectedObservationError(
+                call,
+                f"expected raise {expected!r}, but returned {result!r}",
+                self.__calls,
+            )
+
+        if isinstance(expected, type):
+            if not isinstance(result, expected):
+                raise UnexpectedObservationError(
+                    call,
+                    f"expected raise {expected.__name__}, got {result!r}",
+                    self.__calls,
+                )
+        elif not (isinstance(result, type(expected)) and str(result) == str(expected)):
+            raise UnexpectedObservationError(
+                call,
+                f"expected raise {expected!r}, got {result!r}",
+                self.__calls,
+            )
+
+        if match is not None and re.search(match, str(result)) is None:
+            raise UnexpectedObservationError(
+                call,
+                f"expected raise matching {match!r}, got {result!r}",
+                self.__calls,
+            )
 
     def __spec_attribute_name(self, name: object) -> str:
         """Return the spec attribute name for a string or callable."""
@@ -480,16 +544,19 @@ class DeclarativeSpy(Generic[T], _Base):
 
 
 @overload
-def dspy(spec: type[T], /) -> Never: ...
+def dspy(spec: type[T], /, *, strict: bool = False) -> Never: ...
 @overload
-def dspy(spec: T, /) -> DeclarativeSpy[T]: ...
-def dspy(spec: T, /) -> DeclarativeSpy[T]:
+def dspy(spec: T, /, *, strict: bool = False) -> DeclarativeSpy[T]: ...
+def dspy(spec: T, /, *, strict: bool = False) -> DeclarativeSpy[T]:
     """Create a :class:`DeclarativeSpy` wrapping `spec`.
 
-    Convenience factory equivalent to ``DeclarativeSpy(spec)``.
+    Convenience factory equivalent to ``DeclarativeSpy(spec, strict=strict)``.
 
     Args:
         spec: Live object instance to spy on (not a class). Positional-only.
+        strict: If ``True``, calling any unhooked callable attribute on the
+            spy raises :class:`~dmock.UnexpectedCallError`. Defaults to
+            ``False`` (pass-through).
 
     Returns:
         A new :class:`DeclarativeSpy` wrapping `spec`.
@@ -510,4 +577,4 @@ def dspy(spec: T, /) -> DeclarativeSpy[T]:
         'A'
         >>> spy.verify()
     """
-    return DeclarativeSpy(spec)
+    return DeclarativeSpy(spec, strict=strict)

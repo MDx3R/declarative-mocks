@@ -169,6 +169,31 @@ class UnsatisfiedObservationError(DeclarativeMockError):
         return _with_history(f"Unsatisfied observations:\n{lines}", self.history)
 
 
+class UnexpectedObservationError(DeclarativeMockError):
+    """Observed call returned, raised, or failed a condition unexpectedly.
+
+    Raised at dispatch time by :class:`~dmock.DeclarativeSpy` when a real call
+    violates an observation's ``returns``, ``raises``, or ``condition`` check.
+    """
+
+    def __init__(
+        self,
+        call: RecordedCall,
+        reason: str,
+        history: Sequence[RecordedCall],
+    ) -> None:
+        self.call = call
+        self.reason = reason
+        self.history = tuple(history)
+        super().__init__()
+
+    def __str__(self) -> str:
+        return _with_history(
+            f"Unexpected observation for {_format_call(self.call)}: {self.reason}",
+            self.history,
+        )
+
+
 class ConfigurationError(DeclarativeMockError):
     """Invalid interaction setup (conflicting quantifiers, reserved names, cycles)."""
 

@@ -52,8 +52,7 @@ assert name.startswith("a")
 Here's an example of how **dmock** improves your tests:
 
 ```python
-from dmock import DeclarativeMock
-from dmock.matchers import IsNow, StartsWith
+from dmock import DeclarativeMock, IsNow, StartsWith
 
 service = DeclarativeMock(Directory)
 service.expect(Directory.lookup, StartsWith("a")).returns(
@@ -73,51 +72,71 @@ service.verify()
 
 That's not all! **dmock** can do so much more than that, for example:
 
-Successive outcomes apply to the next matching call, in order:
-
 ```python
 from dmock import DeclarativeMock
 
+# dmock(ApiClient) is a shorthand for DeclarativeMock(ApiClient)
 api = DeclarativeMock(ApiClient)
-# Using `ApiClient.next_page` helps a type checker to check
-# the `expect` arguments and the values passed to `.returns` and `.runs`
-api.expect(ApiClient.next_page).returns({"items": [1], "cursor": "a"})
-# or you could use the string form to produce a lenient expectation: any arguments, any outcome
-api.expect("next_page").returns({"items": [2], "cursor": None})
-# first call → first dict; second call → second dict
-# Same args → registration order; different args → matched by args.
-# Chain .expect(...) or use in_order(...) to enforce strict order across different calls:
-api.expect("next_page", limit=5).returns({"items": []}).once().expect("close").raises(TimeoutError)
 
+# Use a method reference to help type checkers validate expected arguments
+# and the values passed to .returns() and .runs()
+api.expect(ApiClient.next_page).returns({"items": [1]}).returns({"items": [2]})
+# Or use the string form to produce a lenient expectation without static type checking
+api.expect("next_page").raises(TimeoutError)
+
+assert api.next_page() == {"items": [1]}
+assert api.next_page() == {"items": [2]}
+# Third call raises TimeoutError
+
+# Successive outcomes apply to the next matching call, in order:
+# first .runs(), then .returns()
 calc = DeclarativeMock(Calculator)
 calc.expect("price", 100).runs(lambda x: x - 1).returns(99)
-assert calc.price(100) == 99  # from the lambda
-assert calc.price(100) == 99  # from .returns(99)
+assert calc.price(100) == 99  # computed by the lambda
+assert calc.price(100) == 99  # returned by .returns(99)
 ```
 
-`expect(...)` with no further arguments matches a call with no arguments. A keyword matches only that keyword:
+Same args follow registration order; different args or methods match in any order unless explicitly linked:
 
 ```python
-from dmock import DeclarativeMock
-from dmock.matchers import Anything
+from dmock import DeclarativeMock, in_order
 
-m = DeclarativeMock(Worker)
-m.expect("run")  # called with no arguments
-m.expect("run", Anything()).returns(0)  # any single positional arg
-m.expect("run", job_id=123).returns("queued")  # this is keyword only
+api = DeclarativeMock(ApiClient)
+
+# Each call matches the first non-exhausted expectation with matching args:
+# same args are consumed in registration order, different args match in any order
+api.expect("fetch", 1).returns("one")
+api.expect("fetch", 2).returns("two")
+api.expect("fetch", 1).returns("one x2")
+assert api.fetch(2) == "two"
+assert api.fetch(1) == "one"
+assert api.fetch(1) == "one x2"
+
+# Chain .expect(...) to require strict order (close cannot be called before connect)
+api.expect("connect").returns(True).once().expect("close").returns(None).once()
+
+# Or link expectations explicitly with in_order(...)
+cache = DeclarativeMock(Cache)
+fetched = api.expect("fetch", 10).returns("data").once()
+cached = cache.expect("set", 10, "data").once()
+in_order(fetched, cached)  # works across different mocks and spies
 ```
 
-`ANY_ARGS` and `ANY_KWARGS` match any positional and keyword arguments, including none:
+Argument matching is strictly explicit; positional, keyword, and wildcard shapes are distinct and must match how the call is made:
 
 ```python
-from dmock import DeclarativeMock
-from dmock.matchers import ANY_ARGS, ANY_KWARGS
+from dmock import ANY_ARGS, ANY_KWARGS, Anything, DeclarativeMock
 
 m = DeclarativeMock(Worker)
-m.expect("run", ANY_ARGS, ANY_KWARGS).returns(0)  # any positional and keyword args, including none
+m.expect("run")  # matches only a call with no arguments
+m.expect("run", Anything()).returns(0)  # matches any single positional argument
+m.expect("run", job_id=123).returns("queued")  # matches only when passed by keyword
+# ANY_ARGS / ANY_KWARGS skip all positional / keyword checks, including none;
+# use Anything() to match a specific position or keyword
+m.expect("run", ANY_ARGS, ANY_KWARGS).returns(0)
 ```
 
-Only one quantifier per expectation is allowed. The last outcome repeats when the count allows more calls, and `verify()` checks the counts:
+Only one quantifier per expectation is allowed, and `verify()` checks the counts:
 
 ```python
 from dmock import DeclarativeMock
@@ -126,26 +145,37 @@ calc = DeclarativeMock(Calculator)
 calc.expect("price", 100).returns(99).once()
 assert calc.price(100) == 99
 
-calc.expect("price", 200).returns(99, repeat=2).times(3)  # last outcome repeats for the extra calls
-assert [calc.price(200) for _ in range(3)] == [99, 99, 99]
+# repeat=2 queues "warmup" twice; because times(4) expects 4 calls,
+# the last outcome ("ready") repeats for the remaining two calls
+calc.expect("status").returns("warmup", repeat=2).returns("ready").times(4)
+assert [calc.status() for _ in range(4)] == ["warmup", "warmup", "ready", "ready"]
 
 calc.expect("price", 300).returns(99).between(1, 3)
 assert calc.price(300) == 99
 
+# Must not be called; any matching call raises UnexpectedCallError immediately
 calc.expect("price", 400).never()
+# Optional expectation: zero calls still pass verify()
+calc.expect("price", 500).returns(0).maybe()
 calc.verify()
 ```
 
-Async methods use the same DSL. `runs()` accepts a sync or an async function:
+Async methods and properties use the same DSL:
 
 ```python
-from dmock import DeclarativeMock
-from dmock.matchers import Anything
+from dmock import Anything, DeclarativeMock
 
 mock = DeclarativeMock(MyService)
+
+# Stub attribute access directly (no call needed, not tracked by verify())
+mock.property(MyService.timeout, 30)
+assert mock.timeout == 30
+
+# Async methods are detected automatically and awaited as usual
 mock.expect(MyService.aprocess_order, Anything()).returns("ok")
 assert await mock.aprocess_order(1) == "ok"
 
+# runs() accepts both regular functions and async def callables
 mock.expect(MyService.aprocess_order, Anything()).runs(
     lambda order_id: f"sync-{order_id}"
 )
@@ -158,14 +188,12 @@ mock.expect(MyService.aprocess_order, Anything()).runs(async_fn)
 assert await mock.aprocess_order(9) == "async-9"
 ```
 
-The matcher set is rich enough that even the most complicated call stays as **one declarative expectation**. Prefixes, partial mappings, lengths, order, and formats compose in place:
+The matcher set is rich enough that even the most complicated call stays as **one declarative expectation**:
 
 ```python
-from typing import Any
-from dmock import DeclarativeMock
-from dmock.matchers import (
+from dmock import (
     AnyOrder,
-    Equals,
+    DeclarativeMock,
     GreaterThan,
     HasLen,
     IsUUID,
@@ -173,24 +201,21 @@ from dmock.matchers import (
     StartsWith,
 )
 
-class EventBus:
-    def publish(
-        self, *, topic: str, headers: dict[str, Any], payload: dict[str, Any]
-    ) -> bool: ...
-
 bus = DeclarativeMock(EventBus)
 bus.expect(
     "publish",
     topic=StartsWith("orders.events."),
+    # PartialMapping checks only the listed keys and ignores any extra ones
     headers=PartialMapping(
         {
             "x-correlation-id": IsUUID(),
-            "x-origin-service": Equals("checkout-service"),
+            "x-origin-service": "checkout-service",
         }
     ),
     payload=PartialMapping(
         {
             "order_id": GreaterThan(0),
+            # Matchers compose with &, |, and ~
             "items": (
                 HasLen(GreaterThan(0))
                 & AnyOrder(
@@ -220,20 +245,18 @@ assert bus.publish(
         "currency": "USD",
     },
 )
-
 bus.verify()
 ```
 
 **dmock** also supports pass-through spies using the same declarative DSL:
 
 ```python
-from dmock import DeclarativeSpy
-from dmock.checks import Check
+from dmock import Check, DeclarativeSpy
 
 class Store:
     def __init__(self) -> None:
         self.items: dict[str, str] = {}
-        self.dirty = False
+        self.dirty = True
 
     def save(self, key: str, value: str) -> bool:
         self.items[key] = value
@@ -244,18 +267,22 @@ class Store:
         return self.items[key]
 
 store = Store()
+# dspy(store) is a shorthand for DeclarativeSpy(store)
 spy = DeclarativeSpy(store)
 
+# Real methods still execute on store; unhooked attributes delegate directly
 (
     spy.observe(Store.save, "a", "A")
     .returns(
         True,
+        # Check verifies external state right after the real call returns
         condition=Check[bool](
             lambda _: store.items.get("a") == "A",
             lambda _: not store.dirty,
         ),
     )
     .once()
+    # Chaining .observe(...) enforces call order, just like .expect(...)
     .observe(Store.fetch, "a")
     .returns("A")
     .once()
@@ -279,8 +306,14 @@ Look up the dmock source code and tests yourself, it's full of examples!
 
 ## Roadmap
 
-Nothing is planned for 0.5.0, feel free to suggest!
+Planned and under consideration for 0.6.0+:
 
+- **Scoped patching & callable mocks** - `with DeclarativePatch(...)` (with `dpatch(...)` as a shorthand) built on `unittest.mock.patch` for patching functions, class constructors, and module attributes with declarative expectations.
+- **Partial mocking on spies** - `spy.mock("method", *args, **kwargs)` to override specific methods on a `DeclarativeSpy` without executing the real implementation.
+- **Async observation checks** - `async def` predicates / `AsyncCheck` in `condition=` for `async def` methods on `DeclarativeSpy`.
+- **Detailed argument mismatch diffs** - pinpoint which argument or nested matcher key failed inside `UnexpectedCallError` candidates.
+- **Property observations on spies** - `spy.property(...)` to observe real property reads on `DeclarativeSpy`.
+- **Context manager & generator shortcuts** - `with` / `async with` and `yield` already work by returning an explicit context manager or generator object from `.returns(...)` / `.runs(...)`, but have no dedicated DSL shortcuts yet.
 - **Other test runners (low priority)** - unittest and similar runners do not verify mocks on teardown the way the pytest plugin does.
 
 Other ideas belong in GitHub Issues.

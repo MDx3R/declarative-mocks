@@ -3,10 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from dmock.exceptions._exceptions import ConfigurationError
+from dmock._exceptions import ConfigurationError
 
 
 if TYPE_CHECKING:
+    import re
     from collections.abc import Callable
     from typing import Any
 
@@ -49,6 +50,7 @@ class RaiseCheck:
 
     exception: BaseException | type[BaseException]
     func: Callable[[Any], bool] | None
+    match: str | re.Pattern[str] | None = None
 
 
 @dataclass(frozen=True, slots=True)

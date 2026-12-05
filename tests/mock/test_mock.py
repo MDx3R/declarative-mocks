@@ -8,17 +8,7 @@ from unittest.mock import MagicMock, Mock, NonCallableMagicMock
 
 import pytest
 
-from dmock._interaction import in_order
-from dmock._mock import DeclarativeMock, dmock
-from dmock.exceptions._exceptions import (
-    BlockedCallError,
-    ConfigurationError,
-    NoMatchingCallError,
-    UnexpectedCallError,
-    UnregisteredCallError,
-    UnsatisfiedExpectationError,
-)
-from dmock.matchers import (
+from dmock import (
     ANY_ARGS,
     ANY_KWARGS,
     Anything,
@@ -26,6 +16,16 @@ from dmock.matchers import (
     LessThan,
     MatchedBy,
 )
+from dmock._exceptions import (
+    BlockedCallError,
+    ConfigurationError,
+    NoMatchingCallError,
+    UnexpectedCallError,
+    UnregisteredCallError,
+    UnsatisfiedExpectationError,
+)
+from dmock._interaction import in_order
+from dmock._mock import DeclarativeMock, dmock
 
 
 # ---------------------------------------------------------------------------
@@ -235,6 +235,20 @@ class TestWhitelistProxy:
 
         # Assert
         assert cls is not None
+
+    def test_dunder_attribute_delegates_to_internal_mock(self) -> None:
+        # Arrange
+        class WithCustomDunder:
+            def __custom__(self) -> str:
+                return "ok"
+
+        mock = DeclarativeMock(WithCustomDunder)
+
+        # Act
+        dunder = mock.__custom__
+
+        # Assert
+        assert callable(dunder)
 
 
 # ---------------------------------------------------------------------------
@@ -617,6 +631,22 @@ class TestMatchersThroughDispatch:
         # Assert
         assert result == "wild"
 
+    def test_any_args_with_explicit_positional_args_raises(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="ANY_ARGS"):
+            mock.expect("process_order", 1, ANY_ARGS)
+
+    def test_any_kwargs_with_explicit_kwargs_raises(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="ANY_KWARGS"):
+            mock.expect("process_order", ANY_KWARGS, order_id=1)
+
     def test_matched_by_dispatches(self) -> None:
         # Arrange
         mock = DeclarativeMock(MyService)
@@ -816,6 +846,21 @@ class TestAsyncDispatch:
         # Act & Assert
         with pytest.raises(UnexpectedCallError):
             await mock.aprocess_order(1)
+
+    async def test_sync_method_runs_async_callable_returns_awaitable(self) -> None:
+        # Arrange
+        async def async_fn(order_id: int) -> str:
+            return f"async-{order_id}"
+
+        mock = DeclarativeMock(MyService)
+        mock.expect("process_order", 7).runs(async_fn)
+
+        # Act
+        result = mock.process_order(7)
+
+        # Assert
+        assert inspect.isawaitable(result)
+        assert await result == "async-7"
 
 
 # ---------------------------------------------------------------------------

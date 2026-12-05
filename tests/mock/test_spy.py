@@ -3,30 +3,33 @@
 from __future__ import annotations
 
 import inspect
+import re
 from typing import Any
 
 import pytest
 
-from dmock._interaction import in_order
-from dmock._mock import DeclarativeMock
-from dmock._spy import DeclarativeSpy, dspy
-from dmock.checks import Check
-from dmock.exceptions._exceptions import (
+from dmock import (
+    ANY_ARGS,
+    ANY_KWARGS,
+    Anything,
+    AnythingOfType,
+    Check,
+    LessThan,
+    MatchedBy,
+)
+from dmock._exceptions import (
     BlockedCallError,
     ConfigurationError,
     DeclarativeMockError,
     NoMatchingCallError,
     UnexpectedCallError,
+    UnexpectedObservationError,
+    UnregisteredCallError,
     UnsatisfiedObservationError,
 )
-from dmock.matchers import (
-    ANY_ARGS,
-    ANY_KWARGS,
-    Anything,
-    AnythingOfType,
-    LessThan,
-    MatchedBy,
-)
+from dmock._interaction import in_order
+from dmock._mock import DeclarativeMock
+from dmock._spy import DeclarativeSpy, dspy
 
 
 # ---------------------------------------------------------------------------
@@ -245,8 +248,125 @@ class TestBasicDispatch:
         spy.observe("do_something").raises(ValueError, condition=lambda _: False)
 
         # Act & Assert
-        with pytest.raises(DeclarativeMockError):
+        with pytest.raises(UnexpectedObservationError, match="condition failed"):
             spy.do_something()
+
+    def test_raises_instance_with_condition_passes_and_fails(self) -> None:
+        # Arrange
+        def capture(exc: Any) -> bool:
+            return isinstance(exc, ValueError)
+
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").raises(ValueError("boom"), condition=capture).once()
+
+        # Act & Assert
+        with pytest.raises(ValueError, match="boom"):
+            spy.do_something()
+
+        spy.verify()
+
+    def test_raises_instance_mismatch_with_condition_raises_observation_error(
+        self,
+    ) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").raises(
+            ValueError("wrong"), condition=lambda _: True
+        )
+
+        # Act & Assert
+        with pytest.raises(
+            UnexpectedObservationError, match=r"expected raise ValueError\('wrong'\)"
+        ):
+            spy.do_something()
+
+    def test_returns_anything_when_real_method_raises_fails(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").returns(Anything())
+
+        # Act & Assert
+        with pytest.raises(
+            UnexpectedObservationError,
+            match=r"expected return Anything, but raised ValueError\('boom'\)",
+        ):
+            spy.do_something()
+
+    def test_raises_when_real_method_returns_exception_object_fails(self) -> None:
+        # Arrange
+        class ReturningExc:
+            def make_exc(self) -> ValueError:
+                return ValueError("not raised")
+
+        spy = DeclarativeSpy(ReturningExc())
+        spy.observe("make_exc").raises(ValueError)
+
+        # Act & Assert
+        with pytest.raises(
+            UnexpectedObservationError,
+            match=r"expected raise <class 'ValueError'>, but returned ValueError\('not raised'\)",
+        ):
+            spy.make_exc()
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            pytest.param(r"^bo+m$", id="str-regex"),
+            pytest.param(re.compile(r"oom"), id="compiled-pattern"),
+        ],
+    )
+    def test_raises_match_succeeds(self, pattern: str | re.Pattern[str]) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").raises(ValueError, match=pattern).once()
+
+        # Act & Assert
+        with pytest.raises(ValueError, match="boom"):
+            spy.do_something()
+
+        spy.verify()
+
+    def test_raises_match_mismatch_raises_unexpected_observation_error(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").raises(ValueError, match=r"^nope$")
+
+        # Act & Assert
+        with pytest.raises(
+            UnexpectedObservationError,
+            match=r"expected raise matching '\^nope\$', got ValueError\('boom'\)",
+        ):
+            spy.do_something()
+
+    def test_raises_match_combined_with_condition(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").raises(
+            ValueError,
+            match=r"boom",
+            condition=lambda exc: exc.args == ("boom",),
+        ).once()
+
+        # Act & Assert
+        with pytest.raises(ValueError, match="boom"):
+            spy.do_something()
+
+        spy.verify()
+
+    async def test_async_raises_match_succeeds(self) -> None:
+        # Arrange
+        class AsyncFailing:
+            async def fail(self) -> None:
+                raise RuntimeError("async boom 42")
+
+        spy = DeclarativeSpy(AsyncFailing())
+        spy.observe("fail").raises(RuntimeError, match=r"\d+").once()
+
+        # Act & Assert
+        with pytest.raises(RuntimeError, match="42"):
+            await spy.fail()
+
+        spy.verify()
 
     def test_condition_checks_configured_condition(self) -> None:
         # Arrange
@@ -463,6 +583,48 @@ class TestPassthroughProxy:
 
         # Assert
         assert cls is DeclarativeSpy
+
+    def test_strict_mode_blocks_unhooked_sync_call(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService(), strict=True)
+
+        # Act & Assert
+        with pytest.raises(UnregisteredCallError, match="greet"):
+            spy.greet("ada")
+
+    async def test_strict_mode_blocks_unhooked_async_call(self) -> None:
+        # Arrange
+        spy = dspy(MyService(), strict=True)
+
+        # Act & Assert
+        with pytest.raises(UnregisteredCallError, match="aprocess_order"):
+            await spy.aprocess_order(1)
+
+    def test_strict_mode_allows_hooked_methods_data_attrs_and_dunders(self) -> None:
+        # Arrange
+        class WithDunderAndData:
+            def __init__(self) -> None:
+                self.value = 42
+
+            def greet(self, name: str) -> str:
+                return f"hi {name}"
+
+            def __custom__(self) -> str:
+                return "dunder"
+
+        spy = dspy(WithDunderAndData(), strict=True)
+        spy.observe("greet", "ada").returns("hi ada").once()
+
+        # Act
+        greeting = spy.greet("ada")
+        val = spy.value
+        dunder = spy.__custom__()
+
+        # Assert
+        assert greeting == "hi ada"
+        assert val == 42
+        assert dunder == "dunder"
+        spy.verify()
 
 
 # ---------------------------------------------------------------------------
@@ -701,6 +863,26 @@ class TestErrorDiagnostics:
             "  1. greet('ada')"
         )
 
+    def test_unexpected_observation_error_includes_call_history(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("process_order", 1).returns("ok").once()
+        spy.observe("process_order", 2).returns("expected_other").once()
+        spy.process_order(1)
+
+        # Act
+        with pytest.raises(UnexpectedObservationError) as exc_info:
+            spy.process_order(2)
+
+        # Assert
+        assert str(exc_info.value) == (
+            "Unexpected observation for process_order(2): "
+            "expected return 'expected_other', got 'fail'\n"
+            "Call history:\n"
+            "  1. process_order(1)\n"
+            "  2. process_order(2)"
+        )
+
 
 # ---------------------------------------------------------------------------
 # Quantifier verification via verify()
@@ -831,6 +1013,22 @@ class TestMatchersThroughDispatch:
 
         # Assert
         assert result == "ok"
+
+    def test_any_args_with_explicit_positional_args_raises(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="ANY_ARGS"):
+            spy.observe("process_order", 1, ANY_ARGS)
+
+    def test_any_kwargs_with_explicit_kwargs_raises(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="ANY_KWARGS"):
+            spy.observe("process_order", ANY_KWARGS, order_id=1)
 
     def test_matched_by_dispatches(self) -> None:
         # Arrange

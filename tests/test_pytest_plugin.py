@@ -6,14 +6,14 @@ from abc import ABC, abstractmethod
 
 import pytest
 
-from dmock._interaction import in_order
-from dmock._mock import DeclarativeMock
-from dmock.matchers import (
+from dmock import (
     Anything,
     AnythingOfType,
     GreaterThan,
     Regex,
 )
+from dmock._interaction import in_order
+from dmock._mock import DeclarativeMock
 
 
 pytest_plugins = ["pytester"]
@@ -78,8 +78,7 @@ class TestPluginReportsTheTest:
             """
             from abc import ABC
 
-            from dmock import DeclarativeMock, in_order
-            from dmock.matchers import AnythingOfType, GreaterThan
+            from dmock import AnythingOfType, DeclarativeMock, GreaterThan, in_order
 
             class Billing(ABC):
                 def quote(self, sku: str) -> int: ...
@@ -111,8 +110,7 @@ class TestPluginReportsTheTest:
         # Arrange
         pytester.makepyfile(
             """
-            from dmock import DeclarativeMock
-            from dmock.matchers import Regex
+            from dmock import DeclarativeMock, Regex
 
             class Billing:
                 def quote(self, sku: str) -> int: ...

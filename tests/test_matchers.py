@@ -1,4 +1,4 @@
-"""Tests for dmock.matchers."""
+"""Tests for dmock._matchers."""
 
 from __future__ import annotations
 
@@ -12,38 +12,44 @@ from uuid import UUID
 
 import pytest
 
-from dmock.matchers import (
+from dmock import (
     ANY_ARGS,
     ANY_KWARGS,
     AWARE_DATETIME,
-    EMPTY,
     FALSY,
-    IS_DATACLASS,
-    IS_UUID,
+    IS_CALLABLE,
     NAIVE_DATETIME,
     TRUTHY,
+    AllItems,
     And,
+    AnyItems,
     AnyOrder,
     Anything,
     AnythingOfType,
     Approx,
     Args,
-    Attr,
+    Attrs,
+    Capture,
     CollectionOf,
     Contains,
+    DeclarativeMock,
     Empty,
     EndsWith,
     Equals,
     GreaterEquals,
     GreaterThan,
+    HasAttrs,
     HasLen,
     In,
     Includes,
     InstanceOf,
     Is,
     IsDataclass,
+    IsIsoDatetime,
+    IsJson,
     IsNow,
     IsUUID,
+    JsonOf,
     LessEquals,
     LessThan,
     MappingOf,
@@ -55,6 +61,7 @@ from dmock.matchers import (
     Not,
     Nothing,
     Or,
+    PartialJson,
     PartialMapping,
     PartialNamespace,
     Range,
@@ -66,7 +73,7 @@ from dmock.matchers import (
     SetOf,
     StartsWith,
 )
-from dmock.matchers._matchers import (
+from dmock._matchers import (
     _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
     _AnyKwargsSentinel,  # pyright: ignore[reportPrivateUsage]
 )
@@ -74,6 +81,8 @@ from dmock.matchers._matchers import (
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence, Set
+
+    from dmock._matchers import JsonValue
 
 
 class TestAnything:
@@ -97,6 +106,52 @@ class TestAnything:
 
     def test_satisfies_matcher_protocol(self) -> None:
         assert isinstance(Anything, Matcher)
+
+
+class TestCapture:
+    def test_initial_state_before_capture(self) -> None:
+        # Arrange
+        cap = Capture()
+
+        # Act & Assert
+        assert cap.has_value is False
+        assert cap.values == ()
+        assert repr(cap) == "Capture(Anything, values=[])"
+        with pytest.raises(LookupError, match="No value has been captured yet"):
+            _ = cap.value
+
+    def test_captures_multiple_matching_values_and_ignores_mismatches(self) -> None:
+        # Arrange
+        cap = Capture(StartsWith("tok_"))
+
+        # Act
+        assert cap.matches("bad") is False
+        assert cap.matches("tok_1") is True
+        assert cap.matches("tok_2") is True
+
+        # Assert
+        assert cap.has_value is True
+        assert cap.value == "tok_2"
+        assert cap.values == ("tok_1", "tok_2")
+        assert repr(cap) == "Capture(StartsWith('tok_'), values=['tok_1', 'tok_2'])"
+
+    def test_works_inside_nested_matchers_and_declarative_mock(self) -> None:
+        # Arrange
+        class Gateway:
+            def send(self, payload: dict[str, object]) -> bool:
+                return False
+
+        token = Capture(StartsWith("tok_"))
+        mock = DeclarativeMock(Gateway)
+        mock.expect(Gateway.send, PartialMapping({"token": token})).returns(True).once()
+
+        # Act
+        result = mock.send({"token": "tok_abc", "extra": 1})
+
+        # Assert
+        assert result is True
+        assert token.value == "tok_abc"
+        mock.verify()
 
 
 class TestAnythingOfType:
@@ -399,6 +454,22 @@ class TestDatetimeMatchers:
         assert AWARE_DATETIME.matches(None) is False
 
 
+class TestIsCallable:
+    @pytest.mark.parametrize(
+        ("value", "matched"),
+        [
+            pytest.param(len, True, id="builtin-fn"),
+            pytest.param(lambda: True, True, id="lambda"),
+            pytest.param(int, True, id="class"),
+            pytest.param(42, False, id="int"),
+            pytest.param("fn", False, id="str"),
+            pytest.param(None, False, id="none"),
+        ],
+    )
+    def test_matches_callable_values(self, value: object, matched: bool) -> None:
+        assert IS_CALLABLE.matches(value) is matched
+
+
 class TestEmpty:
     @pytest.mark.parametrize(
         "value",
@@ -424,12 +495,8 @@ class TestEmpty:
     def test_rejects_non_empty_or_unsized(self, value: object) -> None:
         assert Empty().matches(value) is False
 
-    def test_empty_constant_is_an_empty_matcher(self) -> None:
-        assert isinstance(EMPTY, Empty)
-        assert EMPTY is not Empty()
-
     def test_repr(self) -> None:
-        assert repr(EMPTY) == "Empty()"
+        assert repr(Empty()) == "Empty()"
 
 
 class TestHasLen:
@@ -511,6 +578,86 @@ class TestIncludes:
 
     def test_repr(self) -> None:
         assert repr(Includes("a", "b")) == "Includes('a', 'b')"
+
+
+class TestAllItems:
+    @pytest.mark.parametrize(
+        ("expected", "value"),
+        [
+            pytest.param(GreaterThan(0), [1, 2, 3], id="list-matcher"),
+            pytest.param(GreaterThan(0), (1, 2), id="tuple-matcher"),
+            pytest.param(GreaterThan(0), {1, 2}, id="set-matcher"),
+            pytest.param(GreaterThan(0), [], id="empty-collection"),
+            pytest.param(1, [1, 1, 1], id="plain-value"),
+            pytest.param(
+                PartialMapping({"active": True}),
+                [{"active": True, "id": 1}, {"active": True, "id": 2}],
+                id="nested-partial-mapping",
+            ),
+        ],
+    )
+    def test_matches_collections_where_every_item_matches(
+        self, expected: object, value: object
+    ) -> None:
+        assert AllItems(expected).matches(value) is True
+
+    @pytest.mark.parametrize(
+        ("expected", "value"),
+        [
+            pytest.param(GreaterThan(0), [1, -1, 3], id="one-mismatch"),
+            pytest.param(1, [1, 2], id="plain-mismatch"),
+            pytest.param(GreaterThan(0), (x for x in [1, 2]), id="generator"),
+            pytest.param(GreaterThan(0), 123, id="int"),
+            pytest.param(GreaterThan(0), None, id="none"),
+        ],
+    )
+    def test_rejects_mismatches_and_non_collections(
+        self, expected: object, value: object
+    ) -> None:
+        assert AllItems(expected).matches(value) is False
+
+    def test_repr(self) -> None:
+        assert repr(AllItems(GreaterThan(0))) == "AllItems(GreaterThan(0))"
+
+
+class TestAnyItems:
+    @pytest.mark.parametrize(
+        ("expected", "value"),
+        [
+            pytest.param(GreaterThan(0), [-1, 0, 2], id="list-matcher"),
+            pytest.param(GreaterThan(0), (-1, 2), id="tuple-matcher"),
+            pytest.param(GreaterThan(0), {-1, 2}, id="set-matcher"),
+            pytest.param(1, [0, 1, 2], id="plain-value"),
+            pytest.param(
+                PartialMapping({"active": True}),
+                [{"active": False, "id": 1}, {"active": True, "id": 2}],
+                id="nested-partial-mapping",
+            ),
+        ],
+    )
+    def test_matches_collections_with_at_least_one_matching_item(
+        self, expected: object, value: object
+    ) -> None:
+        assert AnyItems(expected).matches(value) is True
+
+    @pytest.mark.parametrize(
+        ("expected", "value"),
+        [
+            pytest.param(GreaterThan(0), [-2, -1, 0], id="no-match"),
+            pytest.param(GreaterThan(0), [], id="empty-collection"),
+            pytest.param(1, [2, 3], id="plain-mismatch"),
+            pytest.param(GreaterThan(0), (x for x in [1, 2]), id="generator"),
+            pytest.param(GreaterThan(0), 123, id="int"),
+            pytest.param(GreaterThan(0), None, id="none"),
+        ],
+    )
+    def test_rejects_non_matching_and_non_collections(
+        self, expected: object, value: object
+    ) -> None:
+        assert AnyItems(expected).matches(value) is False
+
+    def test_repr(self) -> None:
+        assert repr(AnyItems(GreaterThan(0))) == "AnyItems(GreaterThan(0))"
 
 
 class TestCollectionOf:
@@ -974,6 +1121,154 @@ class TestPartialMapping:
         assert isinstance(PartialMapping({}), Matcher)
 
 
+class TestJsonOf:
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param('{"b": "two", "a": 1}', id="str"),
+            pytest.param(b'{"a": 1, "b": "two"}', id="bytes"),
+            pytest.param(bytearray(b'{"a": 1, "b": "two"}'), id="bytearray"),
+        ],
+    )
+    def test_matches_json_object_str_bytes_and_bytearray(self, payload: object) -> None:
+        assert JsonOf({"a": 1, "b": "two"}).matches(payload) is True
+
+    @pytest.mark.parametrize(
+        ("expected", "payload"),
+        [
+            pytest.param([1, 2, 3], "[1, 2, 3]", id="array"),
+            pytest.param("hello", '"hello"', id="string"),
+            pytest.param(42, "42", id="int"),
+            pytest.param(True, "true", id="bool"),
+            pytest.param(None, "null", id="null"),
+            pytest.param(
+                {"id": GreaterThan(0), "tags": AnyOrder(["a", "b"])},
+                '{"id": 5, "tags": ["b", "a"]}',
+                id="nested-matchers",
+            ),
+        ],
+    )
+    def test_matches_arrays_scalars_and_nested_matchers(
+        self, expected: JsonValue, payload: str
+    ) -> None:
+        assert JsonOf(expected).matches(payload) is True
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param('{"a": 1, "extra": 2}', id="extra-key"),
+            pytest.param("not json", id="invalid-json"),
+            pytest.param(b"\xff\xfe", id="invalid-utf8"),
+            pytest.param({"a": 1}, id="already-decoded-dict"),
+            pytest.param(123, id="non-str-int"),
+        ],
+    )
+    def test_rejects_mismatched_values_extra_keys_and_invalid_json(
+        self, payload: object
+    ) -> None:
+        assert JsonOf({"a": 1}).matches(payload) is False
+
+    def test_repr(self) -> None:
+        assert repr(JsonOf({"a": 1})) == "JsonOf({'a': 1})"
+
+
+class TestPartialJson:
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param('{"id": 7, "status": "ok", "extra": 123}', id="str-extra-key"),
+            pytest.param(b'{"id": 1, "status": "ok"}', id="bytes"),
+            pytest.param(bytearray(b'{"id": 2, "status": "ok"}'), id="bytearray"),
+        ],
+    )
+    def test_matches_json_object_ignoring_extra_keys(self, payload: object) -> None:
+        assert (
+            PartialJson({"id": GreaterThan(0), "status": "ok"}).matches(payload) is True
+        )
+
+    @pytest.mark.parametrize(
+        ("expected", "payload"),
+        [
+            pytest.param([1, 3], "[1, 2, 3]", id="array-subset"),
+            pytest.param(
+                [GreaterThan(0), "a"],
+                '[5, "a", "extra"]',
+                id="array-with-matcher",
+            ),
+            pytest.param("hello", '"hello"', id="string"),
+            pytest.param(42, "42", id="int"),
+            pytest.param(True, "true", id="bool"),
+            pytest.param(None, "null", id="null"),
+            pytest.param(GreaterThan(10), "42", id="top-level-matcher"),
+        ],
+    )
+    def test_matches_arrays_scalars_and_matchers(
+        self, expected: JsonValue, payload: str
+    ) -> None:
+        assert PartialJson(expected).matches(payload) is True
+
+    @pytest.mark.parametrize(
+        ("expected", "payload"),
+        [
+            pytest.param({"id": 1}, '{"other": 1}', id="missing-key"),
+            pytest.param({"id": 1}, '{"id": 2}', id="wrong-value"),
+            pytest.param({"id": 1}, "[1, 2]", id="object-vs-array"),
+            pytest.param({"id": 1}, '"id"', id="object-vs-string"),
+            pytest.param([1, 4], "[1, 2, 3]", id="array-missing-element"),
+            pytest.param(["a"], '"abc"', id="array-vs-string"),
+            pytest.param(["a"], '{"a": 1}', id="array-vs-object"),
+            pytest.param(42, "43", id="scalar-mismatch"),
+            pytest.param({"id": 1}, "not json", id="invalid-json"),
+            pytest.param({"id": 1}, b"\xff\xfe", id="invalid-utf8"),
+            pytest.param({"id": 1}, {"id": 1}, id="already-decoded-dict"),
+        ],
+    )
+    def test_rejects_mismatches_wrong_kinds_and_invalid_json(
+        self, expected: JsonValue, payload: object
+    ) -> None:
+        assert PartialJson(expected).matches(payload) is False
+
+    def test_repr(self) -> None:
+        assert repr(PartialJson({"a": 1})) == "PartialJson({'a': 1})"
+
+
+class TestIsJson:
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param('{"a": 1}', id="object-str"),
+            pytest.param("[1, 2, 3]", id="array-str"),
+            pytest.param('"hello"', id="string-str"),
+            pytest.param("42", id="int-str"),
+            pytest.param("true", id="bool-str"),
+            pytest.param("null", id="null-str"),
+            pytest.param(b'{"a": 1}', id="bytes"),
+            pytest.param(bytearray(b"[1]"), id="bytearray"),
+        ],
+    )
+    def test_matches_valid_json(self, payload: object) -> None:
+        assert IsJson().matches(payload) is True
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param("", id="empty-str"),
+            pytest.param("not json", id="invalid-json"),
+            pytest.param('{"a": }', id="malformed-json"),
+            pytest.param(b"\xff\xfe", id="invalid-utf8"),
+            pytest.param({"a": 1}, id="dict"),
+            pytest.param([1, 2], id="list"),
+            pytest.param(123, id="int"),
+            pytest.param(None, id="none"),
+        ],
+    )
+    def test_rejects_invalid_json_and_non_strings(self, payload: object) -> None:
+        assert IsJson().matches(payload) is False
+
+    def test_repr(self) -> None:
+        assert repr(IsJson()) == "IsJson()"
+
+
 class TestNamespace:
     @pytest.mark.parametrize(
         ("value", "matched"),
@@ -1256,33 +1551,71 @@ class TestPartialNamespace:
         assert isinstance(PartialNamespace(), Matcher)
 
 
-class TestAttr:
+class TestHasAttrs:
     def test_matches_existing_attribute(self) -> None:
         class Item:
             name = "n"
 
-        assert Attr("name").matches(Item()) is True
+        assert HasAttrs("name").matches(Item()) is True
 
     def test_matches_every_attribute(self) -> None:
         class Item:
             name = "n"
             kind = "book"
 
-        assert Attr("name", "kind").matches(Item()) is True
+        assert HasAttrs("name", "kind").matches(Item()) is True
 
     def test_rejects_when_any_attribute_is_missing(self) -> None:
         class Item:
             name = "n"
 
-        assert Attr("name").matches(object()) is False
-        assert Attr("name", "kind").matches(Item()) is False
+        assert HasAttrs("name").matches(object()) is False
+        assert HasAttrs("name", "kind").matches(Item()) is False
 
     def test_repr(self) -> None:
-        assert repr(Attr("name")) == "Attr('name')"
-        assert repr(Attr("name", "kind")) == "Attr('name', 'kind')"
+        assert repr(HasAttrs("name")) == "HasAttrs('name')"
+        assert repr(HasAttrs("name", "kind")) == "HasAttrs('name', 'kind')"
 
     def test_satisfies_matcher_protocol(self) -> None:
-        assert isinstance(Attr("name"), Matcher)
+        assert isinstance(HasAttrs("name"), Matcher)
+
+
+class TestAttrs:
+    def test_matches_properties_class_attrs_slots_and_instance_attrs(self) -> None:
+        class Item:
+            kind = "book"
+
+            def __init__(self) -> None:
+                self.name = "n"
+                self.note = None
+
+            @property
+            def price(self) -> int:
+                return 10
+
+        assert (
+            Attrs(
+                kind="book",
+                name="n",
+                note=None,
+                price=GreaterThan(0),
+            ).matches(Item())
+            is True
+        )
+
+    def test_rejects_missing_or_mismatched_attributes(self) -> None:
+        class Item:
+            name = "n"
+
+        assert Attrs(name="other").matches(Item()) is False
+        assert Attrs(missing=1).matches(Item()) is False
+        assert Attrs(missing=None).matches(Item()) is False
+
+    def test_repr(self) -> None:
+        assert repr(Attrs(name="n", qty=2)) == "Attrs(name='n', qty=2)"
+
+    def test_satisfies_matcher_protocol(self) -> None:
+        assert isinstance(Attrs(name="n"), Matcher)
 
 
 class TestOrdering:
@@ -1488,6 +1821,37 @@ class TestIsNow:
         assert isinstance(IsNow(), Matcher)
 
 
+class TestIsIsoDatetime:
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param("2026-12-05T20:00:00Z", id="utc-z"),
+            pytest.param("2026-12-05T20:00:00+00:00", id="utc-offset"),
+            pytest.param("2026-12-05T20:00:00", id="naive"),
+            pytest.param("2026-12-05", id="date-only"),
+        ],
+    )
+    def test_matches_valid_iso_datetime(self, value: str) -> None:
+        assert IsIsoDatetime().matches(value) is True
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param("", id="empty"),
+            pytest.param("not-a-date", id="invalid-str"),
+            pytest.param("2026-13-45", id="out-of-range"),
+            pytest.param(datetime.now(UTC), id="datetime-obj"),
+            pytest.param(123, id="int"),
+            pytest.param(None, id="none"),
+        ],
+    )
+    def test_rejects_invalid_or_non_str(self, value: object) -> None:
+        assert IsIsoDatetime().matches(value) is False
+
+    def test_repr(self) -> None:
+        assert repr(IsIsoDatetime()) == "IsIsoDatetime()"
+
+
 class TestIsUUID:
     UUID4 = UUID("12345678-1234-4234-8234-123456789abc")
     UUID1 = UUID("12345678-1234-1234-8234-123456789abc")
@@ -1544,14 +1908,6 @@ class TestIsUUID:
     def test_default_accepts_any_version(self) -> None:
         assert IsUUID().matches(self.UUID1) is True
         assert IsUUID().matches(str(self.UUID4)) is True
-
-    def test_constant_accepts_any_version(self) -> None:
-        assert isinstance(IS_UUID, IsUUID)
-        assert IS_UUID is not IsUUID()
-        assert IS_UUID.matches(self.UUID1) is True
-        assert IS_UUID.matches(str(self.UUID4)) is True
-        assert IS_UUID.matches("not-a-uuid") is False
-        assert repr(IS_UUID) == "IsUUID(version=None)"
 
     def test_equality_uses_matches(self) -> None:
         assert self.UUID4 == IsUUID(version=4)  # noqa: SIM300
@@ -1640,13 +1996,6 @@ class TestIsDataclass:
     def test_default_matches_an_instance(self) -> None:
         assert IsDataclass().matches(self.Item("n")) is True
         assert IsDataclass().matches(self.Item) is False
-
-    def test_constant_matches_an_instance(self) -> None:
-        assert isinstance(IS_DATACLASS, IsDataclass)
-        assert IS_DATACLASS is not IsDataclass()
-        assert IS_DATACLASS.matches(self.Item("n")) is True
-        assert IS_DATACLASS.matches(self.Item) is False
-        assert repr(IS_DATACLASS) == "IsDataclass(instance=True)"
 
     def test_equality_uses_matches(self) -> None:
         assert self.Item("n") == IsDataclass()

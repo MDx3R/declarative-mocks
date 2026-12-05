@@ -9,6 +9,11 @@ from typing import (
     overload,
 )
 
+from dmock._exceptions import ConfigurationError, ExceededCallError
+from dmock._matchers import (
+    _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
+    _AnyKwargsSentinel,  # pyright: ignore[reportPrivateUsage]
+)
 from dmock._protocols import P, R, T
 from dmock._types import (
     AtLeast,
@@ -23,14 +28,10 @@ from dmock._types import (
     ReturnOutcome,
     RunOutcome,
 )
-from dmock.exceptions._exceptions import ConfigurationError, ExceededCallError
-from dmock.matchers._matchers import (
-    _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
-    _AnyKwargsSentinel,  # pyright: ignore[reportPrivateUsage]
-)
 
 
 if TYPE_CHECKING:
+    import re
     from collections.abc import Awaitable, Callable, Coroutine, Sequence
     from typing import Any, Concatenate, Self
 
@@ -587,8 +588,7 @@ class Observation(ABC, Generic[T, P, R]):
     successive matching calls.
 
     Examples:
-        >>> from dmock import DeclarativeSpy
-        >>> from dmock.checks import Check
+        >>> from dmock import Check, DeclarativeSpy
         >>> class Service:
         ...     def __init__(self) -> None:
         ...         self._values = iter(["first", "second", "ok", "ok"])
@@ -779,8 +779,7 @@ class Observation(ABC, Generic[T, P, R]):
             ConfigurationError: If `repeat` is less than 1.
 
         Examples:
-            >>> from dmock import DeclarativeSpy
-            >>> from dmock.checks import Check
+            >>> from dmock import Check, DeclarativeSpy
             >>> class Store:
             ...     def __init__(self) -> None:
             ...         self.items: dict[str, str] = {}
@@ -818,6 +817,7 @@ class Observation(ABC, Generic[T, P, R]):
         exc: E,
         /,
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[E], bool] | None = None,
         repeat: int = 1,
     ) -> Self: ...
@@ -827,6 +827,7 @@ class Observation(ABC, Generic[T, P, R]):
         exc: type[E],
         /,
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[E], bool] | None = None,
         repeat: int = 1,
     ) -> Self: ...
@@ -836,6 +837,7 @@ class Observation(ABC, Generic[T, P, R]):
         exc: E | type[E],
         /,
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[E], bool] | None = None,
         repeat: int = 1,
     ) -> Self:
@@ -844,8 +846,10 @@ class Observation(ABC, Generic[T, P, R]):
         Args:
             exc: Expected exception type (checked with ``isinstance``) or
                 exception instance (also checks ``str(actual) == str(exc)``).
+            match: Optional regex string or compiled pattern matched against
+                ``str(actual)`` via ``re.search``.
             condition: Optional predicate called with the raised exception
-                after `exc` matches.
+                after `exc` and `match` succeed.
             repeat: How many successive calls expect `exc`. Must be at least 1.
 
         Returns:
@@ -894,8 +898,7 @@ class Observation(ABC, Generic[T, P, R]):
             ConfigurationError: If `repeat` is less than 1.
 
         Examples:
-            >>> from dmock import DeclarativeSpy
-            >>> from dmock.checks import Check
+            >>> from dmock import Check, DeclarativeSpy
             >>> class Store:
             ...     def __init__(self) -> None:
             ...         self.items: dict[str, str] = {}
@@ -1255,12 +1258,25 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         self._mediator = mediator
         self._interaction_name = interaction_name
         self._method_name = method_name
+
         self._has_any_args = any(isinstance(a, _AnyArgsSentinel) for a in args)
         self._has_any_kwargs = any(isinstance(a, _AnyKwargsSentinel) for a in args)
         self._expected_args = tuple(
             a for a in args if not isinstance(a, (_AnyArgsSentinel, _AnyKwargsSentinel))
         )
         self._expected_kwargs = dict(kwargs)
+        if self._has_any_args and self._expected_args:
+            raise ConfigurationError(
+                "ANY_ARGS cannot be combined with explicit positional arguments; "
+                "use Anything() for individual positions"
+            )
+
+        if self._has_any_kwargs and self._expected_kwargs:
+            raise ConfigurationError(
+                "ANY_KWARGS cannot be combined with explicit keyword arguments; "
+                "use Anything() for individual keywords"
+            )
+
         self._outcomes: list[Outcome] = []
         self._quantifier: Quantifier | None = None
         self._optional: bool = False
@@ -1513,6 +1529,7 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         exc: E,
         /,
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[E], bool] | None = None,
         repeat: int = 1,
     ) -> Self: ...
@@ -1522,6 +1539,7 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         exc: type[E],
         /,
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[E], bool] | None = None,
         repeat: int = 1,
     ) -> Self: ...
@@ -1538,11 +1556,12 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         exc: BaseException | type[BaseException],
         /,
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[Any], bool] | None = None,
         repeat: int = 1,
     ) -> Self:
-        if condition is not None:
-            self._append_outcome(RaiseCheck(exc, condition), repeat)
+        if condition is not None or match is not None:
+            self._append_outcome(RaiseCheck(exc, condition, match), repeat)
             return self
 
         self._append_outcome(RaiseOutcome(exc), repeat)

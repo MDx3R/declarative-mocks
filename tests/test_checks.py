@@ -1,8 +1,8 @@
-"""Tests for dmock.checks."""
+"""Tests for dmock._checks."""
 
 from __future__ import annotations
 
-from dmock.checks import Check, CheckAnd, CheckNot, CheckOr
+from dmock import Check, CheckAnd, CheckNot, CheckOr
 
 
 class TestCheck:

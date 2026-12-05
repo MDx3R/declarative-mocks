@@ -1,11 +1,11 @@
 # REFERENCE - DSL surface (declarative-mocks)
 
-Catalog of the **public** DSL across its four public modules:
+Catalog of the **public** DSL (everything is exported from `dmock`):
 
-- **`dmock`**: `DeclarativeMock`, `DeclarativeSpy`, `Expectation`, `Observation`, `dmock`, `dspy`, `in_order`
-- **`dmock.checks`**: `Check`, `CheckAnd`, `CheckNot`, `CheckOr`
-- **`dmock.matchers`**: `Matcher`, `ANY_ARGS`, `ANY_KWARGS`, and every matcher in the table below
-- **`dmock.exceptions`**: `DeclarativeMockError`, `UnexpectedCallError`, `UnsatisfiedExpectationError`, `UnsatisfiedObservationError`, `ConfigurationError`
+- **Core**: `DeclarativeMock`, `DeclarativeSpy`, `Expectation`, `Observation`, `dmock`, `dspy`, `in_order`
+- **Checks**: `Check`, `CheckAnd`, `CheckNot`, `CheckOr`
+- **Matchers**: `Matcher`, `ANY_ARGS`, `ANY_KWARGS`, and every matcher in the table below
+- **Exceptions**: `DeclarativeMockError`, `UnexpectedCallError`, `UnexpectedObservationError`, `UnsatisfiedExpectationError`, `UnsatisfiedObservationError`, `ConfigurationError`
 
 ## Main types
 
@@ -30,11 +30,11 @@ result = mock.process_order(123)  # "processed"
 mock.verify()
 ```
 
-### `DeclarativeSpy(obj, /)` and `dspy(obj, /)`
+### `DeclarativeSpy(obj, /, *, strict=False)` and `dspy(obj, /, *, strict=False)`
 
-Constructs a pass-through spy wrapping a live object instance `obj` (positional-only). Passing a class/type raises `ConfigurationError`. `dspy(obj)` is a convenience factory equivalent to `DeclarativeSpy(obj)`.
+Constructs a pass-through spy wrapping a live object instance `obj` (positional-only). Passing a class/type raises `ConfigurationError`. `dspy(obj, strict=strict)` is a convenience factory equivalent to `DeclarativeSpy(obj, strict=strict)`.
 
-Unhooked attributes and methods delegate directly to `obj`. Methods registered via `observe()` still execute on `obj` (sync or async), while their arguments, call counts, ordering, and return values or raised exceptions are checked against the declared observations. Calling a hooked method with arguments that match no non-exhausted observation raises `UnexpectedCallError`.
+By default (`strict=False`), unhooked attributes and methods delegate directly to `obj`. With `strict=True`, accessing an unhooked callable attribute raises `UnexpectedCallError`, while non-callable data and dunder attributes still delegate. Methods registered via `observe()` still execute on `obj` (sync or async), while their arguments, call counts, ordering, and return values or raised exceptions are checked against the declared observations. Calling a hooked method with arguments that match no non-exhausted observation raises `UnexpectedCallError`.
 
 The names `observe` and `verify` are reserved for the DSL. If `obj` defines either, `DeclarativeSpy(obj)` raises `ConfigurationError` at construction time.
 
@@ -99,21 +99,21 @@ Raises `AttributeError` if `name` is not on the wrapped object. Raises `Configur
 
 ### `… .returns(value, /, *, condition=None, repeat=1)`
 
-Asserts that the real call returned a value equal to `value` (`actual == value`). If `condition` is provided, calls `condition(actual)` after `value` matches and asserts it returns truthy. Raises `DeclarativeMockError` if the real call raised, returned a different value, or `condition` returned falsy; otherwise returns the real value. `repeat` works as on `Expectation.returns`.
+Asserts that the real call returned (and did not raise) a value equal to `value` (`actual == value`). If `condition` is provided, calls `condition(actual)` after `value` matches and asserts it returns truthy. Raises `UnexpectedObservationError` if the real call raised, returned a different value, or `condition` returned falsy; otherwise returns the real value. `repeat` works as on `Expectation.returns`.
 
-### `… .raises(exc, /, *, condition=None, repeat=1)`
+### `… .raises(exc, /, *, match=None, condition=None, repeat=1)`
 
-Asserts that the real call raised `exc` (type checked via `isinstance`, or instance checked via matching type and `str(actual) == str(exc)`). If `condition` is provided, calls `condition(actual_exc)` after `exc` matches. Raises `DeclarativeMockError` on mismatch; otherwise re-raises the real exception. `repeat` works as on `Expectation.raises`.
+Asserts that the real call raised `exc` (type checked via `isinstance`, or instance checked via matching type and `str(actual) == str(exc)`). If `match` is provided (a regex string or compiled pattern), checks `re.search(match, str(actual_exc))`. If `condition` is provided, calls `condition(actual_exc)` after `exc` and `match` succeed. Raises `UnexpectedObservationError` on mismatch; otherwise re-raises the real exception. `repeat` works as on `Expectation.raises`.
 
 ### `… .condition(func, /, *, repeat=1)`
 
-Calls `func(result)` with the real return value or raised exception and asserts it returns truthy. Raises `DeclarativeMockError` if falsy; otherwise returns the real value or re-raises the real exception. `repeat` works as on `Expectation.returns`.
+Calls `func(result)` with the real return value or raised exception and asserts it returns truthy. Raises `UnexpectedObservationError` if falsy; otherwise returns the real value or re-raises the real exception. `repeat` works as on `Expectation.returns`.
 
 ### `… .observe(name, /, *args, **kwargs)`
 
 Registers a follow-up observation on the parent `DeclarativeSpy` and automatically chains `.not_before(self)`, returning the new `Observation`.
 
-## Checks (`dmock.checks`)
+## Checks
 
 Composable predicate wrappers for `Observation` `condition` checks:
 
@@ -164,47 +164,56 @@ Not a quantifier. Marks the expectation optional: zero calls still pass `verify(
 
 ## Matchers (argument predicates)
 
-| Matcher                                     | Role                                                                 |
-| ------------------------------------------- | -------------------------------------------------------------------- |
-| `Anything()` / `Anything`                   | Matches any single value where placed                                |
-| `Nothing` / `Never`                         | Matches no value                                                     |
-| `InstanceOf(type)` / `AnythingOfType(type)` | Instance of `type`. `exact=True` requires that exact type.           |
-| `Equals(expected)`                          | Value equals `expected`                                              |
-| `Not(expected)`                             | Value is not equal to `expected`; `~matcher` wraps a matcher         |
-| `Maybe(expected)`                           | `None` or a value equal to `expected`                                |
-| `Is(expected)`                              | Value is the same object as `expected`                               |
-| `MatchedBy(predicate)`                      | Custom predicate on the value                                        |
-| `TRUTHY` / `FALSY`                          | Truthy or falsy value                                                |
-| `NAIVE_DATETIME` / `AWARE_DATETIME`         | Naive or timezone-aware `datetime`                                   |
-| `Empty()` / `EMPTY`                         | Sized value with length zero                                         |
-| `HasLen(expected)`                          | Length equals `expected`. `expected` may be a matcher                |
-| `In(container)`                             | Value is a member of `container`                                     |
-| `Contains(item)`                            | Container holds `item`                                               |
-| `Includes(*items)`                          | Container holds every item                                           |
-| `CollectionOf(expected)`                    | Same sequence, set, or mapping kind                                  |
-| `SequenceOf(expected)`                      | Same sequence elements, in order                                     |
-| `SetOf(expected)`                           | Same set elements                                                    |
-| `MappingOf(expected)`                       | Same mapping pairs                                                   |
-| `AnyOrder(items)`                           | Same items in any order, each paired with a distinct element         |
-| `PartialMapping(expected)`                  | Mapping contains the given pairs.                                    |
-| `Namespace(**expected)`                     | Slots and instance attributes are exactly these.                     |
-| `PartialNamespace(**expected)`              | Slots and instance attributes contain these. Extra ones are ignored. |
-| `Attr(*names)`                              | Object has every named attribute                                     |
-| `Range(left, right)`                        | Value is strictly inside the interval                                |
-| `LessThan` / `GreaterThan`                  | Strict ordering                                                      |
-| `LessEquals` / `GreaterEquals`              | Inclusive ordering                                                   |
-| `Approx(expected)`                          | Number close to `expected` (`math.isclose`)                          |
-| `IsNow()`                                   | Datetime within `tolerance` of the current time                      |
-| `IsUUID()` / `IS_UUID`                      | UUID or UUID string. `version` limits the accepted version           |
-| `IsDataclass()` / `IS_DATACLASS`            | Dataclass instance. `instance=False` matches a class or an instance  |
-| `StartsWith` / `EndsWith`                   | String prefix or suffix                                              |
-| `Regex` / `RegexMatch`                      | `re.match` from the start of a string                                |
-| `RegexSearch`                               | `re.search` anywhere in a string                                     |
-| `RegexFullmatch`                            | `re.fullmatch` against the whole string                              |
-| `And` / `Or` / `Args`                       | Every argument matches, or any argument matches. `&` and `\|` too    |
-| `ANY_ARGS, ANY_KWARGS`                      | Wildcard matchers for any number of positional and keyword arguments |
+| Matcher                                     | Role                                                                                       |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `Anything()` / `Anything`                   | Matches any single value where placed                                                      |
+| `Nothing` / `Never`                         | Matches no value                                                                           |
+| `InstanceOf(type)` / `AnythingOfType(type)` | Instance of `type`. `exact=True` requires that exact type.                                 |
+| `Equals(expected)`                          | Value equals `expected`                                                                    |
+| `Not(expected)`                             | Value is not equal to `expected`; `~matcher` wraps a matcher                               |
+| `Maybe(expected)`                           | `None` or a value equal to `expected`                                                      |
+| `Is(expected)`                              | Value is the same object as `expected`                                                     |
+| `MatchedBy(predicate)`                      | Custom predicate on the value                                                              |
+| `Capture(matcher=Anything)`                 | Matches `matcher` and records matched values (`.value`, `.values`)                         |
+| `TRUTHY` / `FALSY`                          | Truthy or falsy value                                                                      |
+| `IS_CALLABLE`                               | Callable value (`callable(value)`)                                                         |
+| `NAIVE_DATETIME` / `AWARE_DATETIME`         | Naive or timezone-aware `datetime`                                                         |
+| `Empty()`                                   | Sized value with length zero                                                               |
+| `HasLen(expected)`                          | Length equals `expected`. `expected` may be a matcher                                      |
+| `In(container)`                             | Value is a member of `container`                                                           |
+| `Contains(item)`                            | Container holds `item`                                                                     |
+| `Includes(*items)`                          | Container holds every item                                                                 |
+| `AllItems(expected)`                        | Collection where every item matches `expected`                                             |
+| `AnyItems(expected)`                        | Collection where at least one item matches `expected`                                      |
+| `CollectionOf(expected)`                    | Same sequence, set, or mapping kind                                                        |
+| `SequenceOf(expected)`                      | Same sequence elements, in order                                                           |
+| `SetOf(expected)`                           | Same set elements                                                                          |
+| `MappingOf(expected)`                       | Same mapping pairs                                                                         |
+| `AnyOrder(items)`                           | Same items in any order, each paired with a distinct element                               |
+| `PartialMapping(expected)`                  | Mapping contains the given pairs.                                                          |
+| `JsonOf(expected)`                          | JSON string/bytes whose decoded value equals `expected`                                    |
+| `PartialJson(expected)`                     | JSON string/bytes partially matching `expected` (`PartialMapping` / `Includes` / `Equals`) |
+| `IsJson()`                                  | Any valid JSON string, bytes, or bytearray                                                 |
+| `Namespace(**expected)`                     | Slots and instance attributes are exactly these.                                           |
+| `PartialNamespace(**expected)`              | Slots and instance attributes contain these. Extra ones are ignored.                       |
+| `HasAttrs(*names)`                          | Object has every named attribute                                                           |
+| `Attrs(**expected)`                         | Object attributes equal the given values via `getattr` (extra attributes are ignored)      |
+| `Range(left, right)`                        | Value is strictly inside the interval                                                      |
+| `LessThan` / `GreaterThan`                  | Strict ordering                                                                            |
+| `LessEquals` / `GreaterEquals`              | Inclusive ordering                                                                         |
+| `Approx(expected)`                          | Number close to `expected` (`math.isclose`)                                                |
+| `IsNow()`                                   | Datetime within `tolerance` of the current time                                            |
+| `IsIsoDatetime()`                           | Valid ISO-8601 datetime string (`datetime.fromisoformat`)                                  |
+| `IsUUID()`                                  | UUID or UUID string. `version` limits the accepted version                                 |
+| `IsDataclass()`                             | Dataclass instance. `instance=False` matches a class or an instance                        |
+| `StartsWith` / `EndsWith`                   | String prefix or suffix                                                                    |
+| `Regex` / `RegexMatch`                      | `re.match` from the start of a string                                                      |
+| `RegexSearch`                               | `re.search` anywhere in a string                                                           |
+| `RegexFullmatch`                            | `re.fullmatch` against the whole string                                                    |
+| `And` / `Or` / `Args`                       | Every argument matches, or any argument matches. `&` and `\|` too                          |
+| `ANY_ARGS, ANY_KWARGS`                      | Wildcard matchers for any number of positional and keyword arguments                       |
 
-`Matcher` is a public protocol with a single `matches(value) -> bool` method. Implement it to add a custom matcher; built-in matchers already satisfy it. `ANY_ARGS` and `ANY_KWARGS` are sentinels, not `Matcher`s.
+`Matcher` is a public protocol with a single `matches(value) -> bool` method. Implement it to add a custom matcher; built-in matchers already satisfy it. `ANY_ARGS` and `ANY_KWARGS` are sentinels, not `Matcher`s. Combining `ANY_ARGS` with explicit positional arguments or `ANY_KWARGS` with explicit keyword arguments raises `ConfigurationError` (use `Anything()` for individual positions or keywords).
 
 **Examples:**
 
@@ -215,7 +224,7 @@ mock.expect("process_order", Anything()).returns("processed").at_least(1)
 Variadic calls (any `*args` / `**kwargs` shape):
 
 ```python
-from dmock.matchers import ANY_ARGS, ANY_KWARGS
+from dmock import ANY_ARGS, ANY_KWARGS
 
 mock.expect("process_order", ANY_ARGS, ANY_KWARGS).returns("processed").at_least(1)
 ```
@@ -292,15 +301,16 @@ Final verification: all registered expectations or observations must be satisfie
 
 Under pytest this check runs when the test finishes for both mocks and spies. An unmet expectation or observation fails the test. An exception the test already raised is left in place. Mocks and spies created while fixtures finalize are checked after teardown and do not leak into the next test. Calling `verify()` yourself still works. Other runners do not do this.
 
-## Errors (`dmock.exceptions`)
+## Errors
 
-| Exception                     | When raised                                                                                                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DeclarativeMockError`        | Base type for the public errors below; also raised by `DeclarativeSpy` when a `.returns()`, `.raises()`, or `.condition()` check fails                        |
-| `UnexpectedCallError`         | A method is called without a matching registered interaction, or a `never()` interaction matches, or all matching interactions are exhausted                  |
-| `UnsatisfiedExpectationError` | `DeclarativeMock.verify()` finds one or more expectations not satisfied                                                                                       |
-| `UnsatisfiedObservationError` | `DeclarativeSpy.verify()` finds one or more observations not satisfied                                                                                        |
-| `ConfigurationError`          | Invalid setup: conflicting quantifiers, reserved DSL names, `expect`/`property` clash, cycles in `not_before`, `repeat < 1`, non-instance/non-callable on spy |
+| Exception                     | When raised                                                                                                                                                                                                                        |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DeclarativeMockError`        | Base type for all public errors below                                                                                                                                                                                              |
+| `UnexpectedCallError`         | A method is called without a matching registered interaction, or a `never()` interaction matches, or all matching interactions are exhausted                                                                                       |
+| `UnexpectedObservationError`  | `DeclarativeSpy` real call violates a `.returns()`, `.raises()`, or `.condition()` observation check                                                                                                                               |
+| `UnsatisfiedExpectationError` | `DeclarativeMock.verify()` finds one or more expectations not satisfied                                                                                                                                                            |
+| `UnsatisfiedObservationError` | `DeclarativeSpy.verify()` finds one or more observations not satisfied                                                                                                                                                             |
+| `ConfigurationError`          | Invalid setup: conflicting quantifiers, reserved DSL names, `expect`/`property` clash, cycles in `not_before`, `repeat < 1`, non-instance/non-callable on spy, `ANY_ARGS`/`ANY_KWARGS` mixed with explicit positional/keyword args |
 
 `UnexpectedCallError` for a dispatched call includes the actual `args`/`kwargs`, then a **Candidates** list of registered expectations for that name with a reason for each: `args mismatch`, `exhausted (n/max calls)`, or `blocked by <method> (expected …, got …)`. Out-of-order calls use the `blocked by` form. Messages also include a **Call history** of prior (and the failing) dispatches. Matching and ordering rules are unchanged; only the text is richer. The public type to catch is `UnexpectedCallError`; the raised instance is a more specific subclass so the traceback names the case (unregistered, no match, blocked, exceeded). Those subclasses are not part of the public DSL.
 

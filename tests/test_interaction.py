@@ -6,6 +6,12 @@ from typing import TYPE_CHECKING, Any, Generic
 
 import pytest
 
+from dmock import ANY_ARGS, ANY_KWARGS, Anything, AnythingOfType, MatchedBy
+from dmock._exceptions import (
+    ConfigurationError,
+    ExceededCallError,
+    UnexpectedCallError,
+)
 from dmock._interaction import Interaction, Mediator
 from dmock._protocols import T
 from dmock._types import (
@@ -21,12 +27,6 @@ from dmock._types import (
     ReturnOutcome,
     RunOutcome,
 )
-from dmock.exceptions._exceptions import (
-    ConfigurationError,
-    ExceededCallError,
-    UnexpectedCallError,
-)
-from dmock.matchers import ANY_ARGS, ANY_KWARGS, Anything, AnythingOfType, MatchedBy
 
 
 if TYPE_CHECKING:
@@ -339,6 +339,16 @@ class TestMatchingSentinels:
             ).matches(args, {})
             is expected
         )
+
+    def test_any_args_with_explicit_positional_args_raises(self) -> None:
+        with pytest.raises(ConfigurationError, match="ANY_ARGS"):
+            Interaction(NoOpMediator[Any](), "Interaction", "f", (1, ANY_ARGS), {})
+
+    def test_any_kwargs_with_explicit_kwargs_raises(self) -> None:
+        with pytest.raises(ConfigurationError, match="ANY_KWARGS"):
+            Interaction(
+                NoOpMediator[Any](), "Interaction", "f", (ANY_KWARGS,), {"key": "val"}
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -872,3 +882,17 @@ class TestSpyChecksAndMediation:
         assert list(leaf.requires) == [left, right]
         with pytest.raises(ConfigurationError):
             root.not_before(leaf)
+
+    def test_not_before_traverses_diamond_graph_without_cycle(self) -> None:
+        # Arrange
+        root = make("root")
+        left = make("left").not_before(root)
+        right = make("right").not_before(root)
+        leaf = make("leaf").not_before(left, right)
+        other = make("other")
+
+        # Act
+        other.not_before(leaf)
+
+        # Assert
+        assert list(other.requires) == [leaf]
