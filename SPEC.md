@@ -76,6 +76,7 @@ Until the quantifier is exhausted, leftover calls reuse the last outcome.
 
 - No `expect` registered before a call to a regular method - raises `UnexpectedCallError` (whitelist semantics).
 - Duplicate or conflicting quantifiers on the same expectation - raises `ConfigurationError` at configuration time.
+- Combining `ANY_ARGS` with explicit positional arguments, or `ANY_KWARGS` with explicit keyword arguments - raises `ConfigurationError` at configuration time (use `Anything()` for individual positions or keywords).
 - All expectations exhausted before `verify()` is called - may still pass if all were satisfied within their quantifier bounds.
 
 ## Global call ordering

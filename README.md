@@ -131,7 +131,8 @@ m = DeclarativeMock(Worker)
 m.expect("run")  # matches only a call with no arguments
 m.expect("run", Anything()).returns(0)  # matches any single positional argument
 m.expect("run", job_id=123).returns("queued")  # matches only when passed by keyword
-# Matches any combination of positional and keyword arguments, including none
+# ANY_ARGS / ANY_KWARGS skip all positional / keyword checks, including none;
+# use Anything() to match a specific position or keyword
 m.expect("run", ANY_ARGS, ANY_KWARGS).returns(0)
 ```
 

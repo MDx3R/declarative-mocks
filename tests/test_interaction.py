@@ -340,6 +340,16 @@ class TestMatchingSentinels:
             is expected
         )
 
+    def test_any_args_with_explicit_positional_args_raises(self) -> None:
+        with pytest.raises(ConfigurationError, match="ANY_ARGS"):
+            Interaction(NoOpMediator[Any](), "Interaction", "f", (1, ANY_ARGS), {})
+
+    def test_any_kwargs_with_explicit_kwargs_raises(self) -> None:
+        with pytest.raises(ConfigurationError, match="ANY_KWARGS"):
+            Interaction(
+                NoOpMediator[Any](), "Interaction", "f", (ANY_KWARGS,), {"key": "val"}
+            )
+
 
 # ---------------------------------------------------------------------------
 # Outcome sequencing

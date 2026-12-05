@@ -1247,12 +1247,25 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         self._mediator = mediator
         self._interaction_name = interaction_name
         self._method_name = method_name
+
         self._has_any_args = any(isinstance(a, _AnyArgsSentinel) for a in args)
         self._has_any_kwargs = any(isinstance(a, _AnyKwargsSentinel) for a in args)
         self._expected_args = tuple(
             a for a in args if not isinstance(a, (_AnyArgsSentinel, _AnyKwargsSentinel))
         )
         self._expected_kwargs = dict(kwargs)
+        if self._has_any_args and self._expected_args:
+            raise ConfigurationError(
+                "ANY_ARGS cannot be combined with explicit positional arguments; "
+                "use Anything() for individual positions"
+            )
+
+        if self._has_any_kwargs and self._expected_kwargs:
+            raise ConfigurationError(
+                "ANY_KWARGS cannot be combined with explicit keyword arguments; "
+                "use Anything() for individual keywords"
+            )
+
         self._outcomes: list[Outcome] = []
         self._quantifier: Quantifier | None = None
         self._optional: bool = False

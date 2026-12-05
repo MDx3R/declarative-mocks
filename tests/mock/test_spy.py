@@ -832,6 +832,22 @@ class TestMatchersThroughDispatch:
         # Assert
         assert result == "ok"
 
+    def test_any_args_with_explicit_positional_args_raises(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="ANY_ARGS"):
+            spy.observe("process_order", 1, ANY_ARGS)
+
+    def test_any_kwargs_with_explicit_kwargs_raises(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="ANY_KWARGS"):
+            spy.observe("process_order", ANY_KWARGS, order_id=1)
+
     def test_matched_by_dispatches(self) -> None:
         # Arrange
         spy = DeclarativeSpy(MyService())

@@ -204,7 +204,7 @@ Not a quantifier. Marks the expectation optional: zero calls still pass `verify(
 | `And` / `Or` / `Args`                       | Every argument matches, or any argument matches. `&` and `\|` too    |
 | `ANY_ARGS, ANY_KWARGS`                      | Wildcard matchers for any number of positional and keyword arguments |
 
-`Matcher` is a public protocol with a single `matches(value) -> bool` method. Implement it to add a custom matcher; built-in matchers already satisfy it. `ANY_ARGS` and `ANY_KWARGS` are sentinels, not `Matcher`s.
+`Matcher` is a public protocol with a single `matches(value) -> bool` method. Implement it to add a custom matcher; built-in matchers already satisfy it. `ANY_ARGS` and `ANY_KWARGS` are sentinels, not `Matcher`s. Combining `ANY_ARGS` with explicit positional arguments or `ANY_KWARGS` with explicit keyword arguments raises `ConfigurationError` (use `Anything()` for individual positions or keywords).
 
 **Examples:**
 
@@ -294,13 +294,13 @@ Under pytest this check runs when the test finishes for both mocks and spies. An
 
 ## Errors
 
-| Exception                     | When raised                                                                                                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DeclarativeMockError`        | Base type for the public errors below; also raised by `DeclarativeSpy` when a `.returns()`, `.raises()`, or `.condition()` check fails                        |
-| `UnexpectedCallError`         | A method is called without a matching registered interaction, or a `never()` interaction matches, or all matching interactions are exhausted                  |
-| `UnsatisfiedExpectationError` | `DeclarativeMock.verify()` finds one or more expectations not satisfied                                                                                       |
-| `UnsatisfiedObservationError` | `DeclarativeSpy.verify()` finds one or more observations not satisfied                                                                                        |
-| `ConfigurationError`          | Invalid setup: conflicting quantifiers, reserved DSL names, `expect`/`property` clash, cycles in `not_before`, `repeat < 1`, non-instance/non-callable on spy |
+| Exception                     | When raised                                                                                                                                                                                                                        |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DeclarativeMockError`        | Base type for the public errors below; also raised by `DeclarativeSpy` when a `.returns()`, `.raises()`, or `.condition()` check fails                                                                                             |
+| `UnexpectedCallError`         | A method is called without a matching registered interaction, or a `never()` interaction matches, or all matching interactions are exhausted                                                                                       |
+| `UnsatisfiedExpectationError` | `DeclarativeMock.verify()` finds one or more expectations not satisfied                                                                                                                                                            |
+| `UnsatisfiedObservationError` | `DeclarativeSpy.verify()` finds one or more observations not satisfied                                                                                                                                                             |
+| `ConfigurationError`          | Invalid setup: conflicting quantifiers, reserved DSL names, `expect`/`property` clash, cycles in `not_before`, `repeat < 1`, non-instance/non-callable on spy, `ANY_ARGS`/`ANY_KWARGS` mixed with explicit positional/keyword args |
 
 `UnexpectedCallError` for a dispatched call includes the actual `args`/`kwargs`, then a **Candidates** list of registered expectations for that name with a reason for each: `args mismatch`, `exhausted (n/max calls)`, or `blocked by <method> (expected …, got …)`. Out-of-order calls use the `blocked by` form. Messages also include a **Call history** of prior (and the failing) dispatches. Matching and ordering rules are unchanged; only the text is richer. The public type to catch is `UnexpectedCallError`; the raised instance is a more specific subclass so the traceback names the case (unregistered, no match, blocked, exceeded). Those subclasses are not part of the public DSL.
 
