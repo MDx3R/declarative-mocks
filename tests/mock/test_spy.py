@@ -7,11 +7,16 @@ from typing import Any
 
 import pytest
 
-from dmock._interaction import in_order
-from dmock._mock import DeclarativeMock
-from dmock._spy import DeclarativeSpy, dspy
-from dmock.checks import Check
-from dmock.exceptions._exceptions import (
+from dmock import (
+    ANY_ARGS,
+    ANY_KWARGS,
+    Anything,
+    AnythingOfType,
+    Check,
+    LessThan,
+    MatchedBy,
+)
+from dmock._exceptions import (
     BlockedCallError,
     ConfigurationError,
     DeclarativeMockError,
@@ -19,14 +24,9 @@ from dmock.exceptions._exceptions import (
     UnexpectedCallError,
     UnsatisfiedObservationError,
 )
-from dmock.matchers import (
-    ANY_ARGS,
-    ANY_KWARGS,
-    Anything,
-    AnythingOfType,
-    LessThan,
-    MatchedBy,
-)
+from dmock._interaction import in_order
+from dmock._mock import DeclarativeMock
+from dmock._spy import DeclarativeSpy, dspy
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""Tests for dmock.matchers."""
+"""Tests for dmock._matchers."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from dmock.matchers import (
+from dmock import (
     ANY_ARGS,
     ANY_KWARGS,
     AWARE_DATETIME,
@@ -66,7 +66,7 @@ from dmock.matchers import (
     SetOf,
     StartsWith,
 )
-from dmock.matchers._matchers import (
+from dmock._matchers import (
     _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
     _AnyKwargsSentinel,  # pyright: ignore[reportPrivateUsage]
 )

@@ -9,6 +9,11 @@ from typing import (
     overload,
 )
 
+from dmock._exceptions import ConfigurationError, ExceededCallError
+from dmock._matchers import (
+    _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
+    _AnyKwargsSentinel,  # pyright: ignore[reportPrivateUsage]
+)
 from dmock._protocols import P, R, T
 from dmock._types import (
     AtLeast,
@@ -22,11 +27,6 @@ from dmock._types import (
     ReturnCheck,
     ReturnOutcome,
     RunOutcome,
-)
-from dmock.exceptions._exceptions import ConfigurationError, ExceededCallError
-from dmock.matchers._matchers import (
-    _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
-    _AnyKwargsSentinel,  # pyright: ignore[reportPrivateUsage]
 )
 
 
@@ -586,8 +586,7 @@ class Observation(ABC, Generic[T, P, R]):
     successive matching calls.
 
     Examples:
-        >>> from dmock import DeclarativeSpy
-        >>> from dmock.checks import Check
+        >>> from dmock import Check, DeclarativeSpy
         >>> class Service:
         ...     def __init__(self) -> None:
         ...         self._values = iter(["first", "second", "ok", "ok"])
@@ -777,8 +776,7 @@ class Observation(ABC, Generic[T, P, R]):
             ConfigurationError: If `repeat` is less than 1.
 
         Examples:
-            >>> from dmock import DeclarativeSpy
-            >>> from dmock.checks import Check
+            >>> from dmock import Check, DeclarativeSpy
             >>> class Store:
             ...     def __init__(self) -> None:
             ...         self.items: dict[str, str] = {}
@@ -889,8 +887,7 @@ class Observation(ABC, Generic[T, P, R]):
             ConfigurationError: If `repeat` is less than 1.
 
         Examples:
-            >>> from dmock import DeclarativeSpy
-            >>> from dmock.checks import Check
+            >>> from dmock import Check, DeclarativeSpy
             >>> class Store:
             ...     def __init__(self) -> None:
             ...         self.items: dict[str, str] = {}

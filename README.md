@@ -52,8 +52,7 @@ assert name.startswith("a")
 Here's an example of how **dmock** improves your tests:
 
 ```python
-from dmock import DeclarativeMock
-from dmock.matchers import IsNow, StartsWith
+from dmock import DeclarativeMock, IsNow, StartsWith
 
 service = DeclarativeMock(Directory)
 service.expect(Directory.lookup, StartsWith("a")).returns(
@@ -98,8 +97,7 @@ assert calc.price(100) == 99  # from .returns(99)
 `expect(...)` with no further arguments matches a call with no arguments. A keyword matches only that keyword:
 
 ```python
-from dmock import DeclarativeMock
-from dmock.matchers import Anything
+from dmock import Anything, DeclarativeMock
 
 m = DeclarativeMock(Worker)
 m.expect("run")  # called with no arguments
@@ -110,8 +108,7 @@ m.expect("run", job_id=123).returns("queued")  # this is keyword only
 `ANY_ARGS` and `ANY_KWARGS` match any positional and keyword arguments, including none:
 
 ```python
-from dmock import DeclarativeMock
-from dmock.matchers import ANY_ARGS, ANY_KWARGS
+from dmock import ANY_ARGS, ANY_KWARGS, DeclarativeMock
 
 m = DeclarativeMock(Worker)
 m.expect("run", ANY_ARGS, ANY_KWARGS).returns(0)  # any positional and keyword args, including none
@@ -139,8 +136,7 @@ calc.verify()
 Async methods use the same DSL. `runs()` accepts a sync or an async function:
 
 ```python
-from dmock import DeclarativeMock
-from dmock.matchers import Anything
+from dmock import Anything, DeclarativeMock
 
 mock = DeclarativeMock(MyService)
 mock.expect(MyService.aprocess_order, Anything()).returns("ok")
@@ -162,9 +158,9 @@ The matcher set is rich enough that even the most complicated call stays as **on
 
 ```python
 from typing import Any
-from dmock import DeclarativeMock
-from dmock.matchers import (
+from dmock import (
     AnyOrder,
+    DeclarativeMock,
     Equals,
     GreaterThan,
     HasLen,
@@ -227,8 +223,7 @@ bus.verify()
 **dmock** also supports pass-through spies using the same declarative DSL:
 
 ```python
-from dmock import DeclarativeSpy
-from dmock.checks import Check
+from dmock import Check, DeclarativeSpy
 
 class Store:
     def __init__(self) -> None:
@@ -279,7 +274,7 @@ Look up the dmock source code and tests yourself, it's full of examples!
 
 ## Roadmap
 
-Nothing is planned for 0.5.0, feel free to suggest!
+Nothing is planned for 0.6.0, feel free to suggest!
 
 - **Other test runners (low priority)** - unittest and similar runners do not verify mocks on teardown the way the pytest plugin does.
 

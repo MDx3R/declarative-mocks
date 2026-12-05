@@ -8,17 +8,7 @@ from unittest.mock import MagicMock, Mock, NonCallableMagicMock
 
 import pytest
 
-from dmock._interaction import in_order
-from dmock._mock import DeclarativeMock, dmock
-from dmock.exceptions._exceptions import (
-    BlockedCallError,
-    ConfigurationError,
-    NoMatchingCallError,
-    UnexpectedCallError,
-    UnregisteredCallError,
-    UnsatisfiedExpectationError,
-)
-from dmock.matchers import (
+from dmock import (
     ANY_ARGS,
     ANY_KWARGS,
     Anything,
@@ -26,6 +16,16 @@ from dmock.matchers import (
     LessThan,
     MatchedBy,
 )
+from dmock._exceptions import (
+    BlockedCallError,
+    ConfigurationError,
+    NoMatchingCallError,
+    UnexpectedCallError,
+    UnregisteredCallError,
+    UnsatisfiedExpectationError,
+)
+from dmock._interaction import in_order
+from dmock._mock import DeclarativeMock, dmock
 
 
 # ---------------------------------------------------------------------------

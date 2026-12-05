@@ -1,11 +1,11 @@
 # REFERENCE - DSL surface (declarative-mocks)
 
-Catalog of the **public** DSL across its four public modules:
+Catalog of the **public** DSL (everything is exported from `dmock`):
 
-- **`dmock`**: `DeclarativeMock`, `DeclarativeSpy`, `Expectation`, `Observation`, `dmock`, `dspy`, `in_order`
-- **`dmock.checks`**: `Check`, `CheckAnd`, `CheckNot`, `CheckOr`
-- **`dmock.matchers`**: `Matcher`, `ANY_ARGS`, `ANY_KWARGS`, and every matcher in the table below
-- **`dmock.exceptions`**: `DeclarativeMockError`, `UnexpectedCallError`, `UnsatisfiedExpectationError`, `UnsatisfiedObservationError`, `ConfigurationError`
+- **Core**: `DeclarativeMock`, `DeclarativeSpy`, `Expectation`, `Observation`, `dmock`, `dspy`, `in_order`
+- **Checks**: `Check`, `CheckAnd`, `CheckNot`, `CheckOr`
+- **Matchers**: `Matcher`, `ANY_ARGS`, `ANY_KWARGS`, and every matcher in the table below
+- **Exceptions**: `DeclarativeMockError`, `UnexpectedCallError`, `UnsatisfiedExpectationError`, `UnsatisfiedObservationError`, `ConfigurationError`
 
 ## Main types
 
@@ -113,7 +113,7 @@ Calls `func(result)` with the real return value or raised exception and asserts 
 
 Registers a follow-up observation on the parent `DeclarativeSpy` and automatically chains `.not_before(self)`, returning the new `Observation`.
 
-## Checks (`dmock.checks`)
+## Checks
 
 Composable predicate wrappers for `Observation` `condition` checks:
 
@@ -215,7 +215,7 @@ mock.expect("process_order", Anything()).returns("processed").at_least(1)
 Variadic calls (any `*args` / `**kwargs` shape):
 
 ```python
-from dmock.matchers import ANY_ARGS, ANY_KWARGS
+from dmock import ANY_ARGS, ANY_KWARGS
 
 mock.expect("process_order", ANY_ARGS, ANY_KWARGS).returns("processed").at_least(1)
 ```
@@ -292,7 +292,7 @@ Final verification: all registered expectations or observations must be satisfie
 
 Under pytest this check runs when the test finishes for both mocks and spies. An unmet expectation or observation fails the test. An exception the test already raised is left in place. Mocks and spies created while fixtures finalize are checked after teardown and do not leak into the next test. Calling `verify()` yourself still works. Other runners do not do this.
 
-## Errors (`dmock.exceptions`)
+## Errors
 
 | Exception                     | When raised                                                                                                                                                   |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |

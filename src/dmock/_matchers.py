@@ -40,7 +40,7 @@ class _AnyArgsSentinel:
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import ANY_ARGS, ANY_KWARGS
+        >>> from dmock import ANY_ARGS, ANY_KWARGS
         >>> class Service:
         ...     def fetch(self, *args: object, **kwargs: object) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -62,7 +62,7 @@ class _AnyKwargsSentinel:
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import ANY_KWARGS
+        >>> from dmock import ANY_KWARGS
         >>> class Service:
         ...     def fetch(self, key: str, **kwargs: object) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -99,7 +99,7 @@ class Matcher(ABC, _Base):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Matcher
+        >>> from dmock import Matcher
         >>> class Prefix(Matcher):
         ...     def __init__(self, prefix: str, /) -> None:
         ...         self.prefix = prefix
@@ -132,7 +132,7 @@ class Matcher(ABC, _Base):
             Result of :meth:`matches`.
 
         Examples:
-            >>> from dmock.matchers import Anything
+            >>> from dmock import Anything
             >>> Anything == "key"
             True
             >>> "key" == Anything
@@ -150,7 +150,7 @@ class Matcher(ABC, _Base):
             The inverse of :meth:`matches`.
 
         Examples:
-            >>> from dmock.matchers import Equals
+            >>> from dmock import Equals
             >>> Equals("a") != "b"
             True
             >>> "a" != Equals("b")
@@ -168,7 +168,7 @@ class Matcher(ABC, _Base):
             The constant ``0``.
 
         Examples:
-            >>> from dmock.matchers import Anything
+            >>> from dmock import Anything
             >>> hash(Anything)
             0
         """
@@ -183,7 +183,7 @@ class Matcher(ABC, _Base):
             A :class:`Not` wrapping this matcher.
 
         Examples:
-            >>> from dmock.matchers import Equals
+            >>> from dmock import Equals
             >>> ~Equals("a")
             Not(Equals('a'))
             >>> (~Equals("a")) == "b"
@@ -204,7 +204,7 @@ class Matcher(ABC, _Base):
             An :class:`And` matcher.
 
         Examples:
-            >>> from dmock.matchers import GreaterThan, LessThan
+            >>> from dmock import GreaterThan, LessThan
             >>> GreaterThan(0) & LessThan(10)
             And(GreaterThan(0), LessThan(10))
             >>> (GreaterThan(0) & LessThan(10)) == 5
@@ -229,7 +229,7 @@ class Matcher(ABC, _Base):
             already a :class:`Matcher`.
 
         Examples:
-            >>> from dmock.matchers import Equals
+            >>> from dmock import Equals
             >>> 1 & Equals(1)
             And(Equals(1), Equals(1))
             >>> (1 & Equals(1)) == 1
@@ -253,7 +253,7 @@ class Matcher(ABC, _Base):
             An :class:`Or` matcher.
 
         Examples:
-            >>> from dmock.matchers import Equals
+            >>> from dmock import Equals
             >>> Equals(1) | 2
             Or(Equals(1), Equals(2))
             >>> (Equals(1) | 2) == 2
@@ -278,7 +278,7 @@ class Matcher(ABC, _Base):
             already a :class:`Matcher`.
 
         Examples:
-            >>> from dmock.matchers import Equals
+            >>> from dmock import Equals
             >>> 1 | Equals(2)
             Or(Equals(1), Equals(2))
             >>> (1 | Equals(2)) == 1
@@ -297,7 +297,7 @@ class _AnythingMatcher(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Anything
+        >>> from dmock import Anything
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -330,7 +330,7 @@ class _NeverMatcher(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Never, Nothing
+        >>> from dmock import Never, Nothing
         >>> Never is Nothing
         True
         >>> Never() is Never
@@ -368,7 +368,7 @@ class AnythingOfType(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import AnythingOfType
+        >>> from dmock import AnythingOfType
         >>> True == AnythingOfType(int)
         True
         >>> True == AnythingOfType(int, exact=True)
@@ -406,7 +406,7 @@ False, so a subclass matches. ``exact=True`` requires
 ``type(value) is expected``.
 
 Examples:
-    >>> from dmock.matchers import AnythingOfType, InstanceOf
+    >>> from dmock import AnythingOfType, InstanceOf
     >>> InstanceOf is AnythingOfType
     True
     >>> True == InstanceOf(int)
@@ -434,7 +434,7 @@ class Equals(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Equals
+        >>> from dmock import Equals
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -465,7 +465,7 @@ class Not(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Not
+        >>> from dmock import Not
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -494,7 +494,7 @@ class Maybe(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Maybe
+        >>> from dmock import Maybe
         >>> class Service:
         ...     def fetch(self, key: str | None) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -525,7 +525,7 @@ class Is(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Is
+        >>> from dmock import Is
         >>> class Service:
         ...     def fetch(self, key: str | None) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -554,7 +554,7 @@ class MatchedBy(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import MatchedBy
+        >>> from dmock import MatchedBy
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -581,7 +581,7 @@ TRUTHY = MatchedBy(bool)
 
 Examples:
     >>> from dmock import DeclarativeMock
-    >>> from dmock.matchers import TRUTHY
+    >>> from dmock import TRUTHY
     >>> class Service:
     ...     def fetch(self, key: str) -> str: ...
     >>> mock = DeclarativeMock(Service)
@@ -597,7 +597,7 @@ FALSY = MatchedBy(lambda x: not x)
 
 Examples:
     >>> from dmock import DeclarativeMock
-    >>> from dmock.matchers import FALSY
+    >>> from dmock import FALSY
     >>> FALSY.matches("")
     True
     >>> FALSY.matches("a")
@@ -617,7 +617,7 @@ Returns `True` when ``tzinfo is None``. Aware datetimes and other types do not m
 Examples:
     >>> from datetime import datetime, timezone
     >>> from dmock import DeclarativeMock
-    >>> from dmock.matchers import NAIVE_DATETIME
+    >>> from dmock import NAIVE_DATETIME
     >>> NAIVE_DATETIME.matches(datetime(2020, 1, 1))
     True
     >>> NAIVE_DATETIME.matches(datetime(2020, 1, 1, tzinfo=timezone.utc))
@@ -637,7 +637,7 @@ Returns `True` when ``tzinfo is not None``. Naive datetimes and other types do n
 Examples:
     >>> from datetime import datetime, timezone
     >>> from dmock import DeclarativeMock
-    >>> from dmock.matchers import AWARE_DATETIME
+    >>> from dmock import AWARE_DATETIME
     >>> AWARE_DATETIME.matches(datetime(2020, 1, 1, tzinfo=timezone.utc))
     True
     >>> AWARE_DATETIME.matches(datetime(2020, 1, 1))
@@ -659,7 +659,7 @@ class Empty(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import EMPTY
+        >>> from dmock import EMPTY
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -694,7 +694,7 @@ class HasLen(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import GreaterThan, HasLen
+        >>> from dmock import GreaterThan, HasLen
         >>> [1, 2, 3] == HasLen(3)
         True
         >>> [1] == HasLen(GreaterThan(2))
@@ -730,7 +730,7 @@ class In(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import In
+        >>> from dmock import In
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -762,7 +762,7 @@ class Contains(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Contains
+        >>> from dmock import Contains
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -796,7 +796,7 @@ class Includes(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Includes
+        >>> from dmock import Includes
         >>> class Service:
         ...     def fetch(self, keys: list[str]) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -839,7 +839,7 @@ class CollectionOf(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import CollectionOf
+        >>> from dmock import CollectionOf
         >>> (1, 2, 3) == CollectionOf([1, 2, 3])
         True
         >>> (1, 2, 3) == CollectionOf({1, 2, 3})
@@ -920,7 +920,7 @@ class AnyOrder(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import AnyOrder
+        >>> from dmock import AnyOrder
         >>> [1, 2, 3] == AnyOrder([3, 1, 2])
         True
         >>> [1, 2] == AnyOrder([1, 2, 3])
@@ -990,7 +990,7 @@ class SequenceOf(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import SequenceOf
+        >>> from dmock import SequenceOf
         >>> (1, 2) == SequenceOf([1, 2])
         True
         >>> "ab" == SequenceOf(["a", "b"])
@@ -1030,7 +1030,7 @@ class SetOf(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import SetOf
+        >>> from dmock import SetOf
         >>> frozenset({1, 2}) == SetOf({2, 1})
         True
         >>> [1, 2] == SetOf({1, 2})
@@ -1068,7 +1068,7 @@ class MappingOf(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import MappingOf
+        >>> from dmock import MappingOf
         >>> {"b": 1, "a": 2} == MappingOf({"a": 2, "b": 1})
         True
         >>> {"a": 1, "b": 2} == MappingOf({"a": 1})
@@ -1109,7 +1109,7 @@ class PartialMapping(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import GreaterThan, PartialMapping
+        >>> from dmock import GreaterThan, PartialMapping
         >>> {"a": 1, "b": 2} == PartialMapping({"a": GreaterThan(0)})
         True
         >>> {"a": 1} == PartialMapping({"b": 1})
@@ -1218,7 +1218,7 @@ class Namespace(_InstanceAttributesMixin, Matcher):
     Examples:
         >>> from types import SimpleNamespace
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import GreaterThan, Namespace
+        >>> from dmock import GreaterThan, Namespace
         >>> SimpleNamespace(name="n", qty=2) == Namespace(name="n", qty=GreaterThan(0))
         True
         >>> SimpleNamespace(name="n", qty=2) == Namespace(name="n")
@@ -1272,7 +1272,7 @@ class PartialNamespace(_InstanceAttributesMixin, Matcher):
     Examples:
         >>> from types import SimpleNamespace
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import GreaterThan, PartialNamespace
+        >>> from dmock import GreaterThan, PartialNamespace
         >>> SimpleNamespace(name="n", qty=2) == PartialNamespace(qty=GreaterThan(0))
         True
         >>> SimpleNamespace(name="n") == PartialNamespace(qty=1)
@@ -1311,7 +1311,7 @@ class Attr(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Attr
+        >>> from dmock import Attr
         >>> class Item:
         ...     name = "n"
         ...     kind = "book"
@@ -1379,7 +1379,7 @@ class Range(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Range
+        >>> from dmock import Range
         >>> class Service:
         ...     def fetch(self, key: int) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -1411,7 +1411,7 @@ class LessThan(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import LessThan
+        >>> from dmock import LessThan
         >>> class Service:
         ...     def fetch(self, key: int) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -1450,7 +1450,7 @@ class GreaterThan(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import GreaterThan
+        >>> from dmock import GreaterThan
         >>> class Service:
         ...     def fetch(self, key: int) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -1489,7 +1489,7 @@ class LessEquals(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import LessEquals
+        >>> from dmock import LessEquals
         >>> class Service:
         ...     def fetch(self, key: int) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -1528,7 +1528,7 @@ class GreaterEquals(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import GreaterEquals
+        >>> from dmock import GreaterEquals
         >>> class Service:
         ...     def fetch(self, key: int) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -1570,7 +1570,7 @@ class Approx(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Approx
+        >>> from dmock import Approx
         >>> class Service:
         ...     def fetch(self, key: float) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -1625,7 +1625,7 @@ class IsNow(Matcher):
     Examples:
         >>> from datetime import datetime, timezone
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import IsNow
+        >>> from dmock import IsNow
         >>> datetime.now(timezone.utc) == IsNow()
         True
         >>> class Service:
@@ -1670,7 +1670,7 @@ class StartsWith(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import StartsWith
+        >>> from dmock import StartsWith
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -1701,7 +1701,7 @@ class EndsWith(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import EndsWith
+        >>> from dmock import EndsWith
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -1734,7 +1734,7 @@ class RegexMatch(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Regex, RegexMatch
+        >>> from dmock import Regex, RegexMatch
         >>> Regex is RegexMatch
         True
         >>> class Service:
@@ -1778,7 +1778,7 @@ class RegexSearch(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import RegexSearch
+        >>> from dmock import RegexSearch
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -1817,7 +1817,7 @@ class RegexFullmatch(Matcher):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import RegexFullmatch
+        >>> from dmock import RegexFullmatch
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -1856,7 +1856,7 @@ class IsUUID(Matcher):
     Examples:
         >>> from uuid import uuid4
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import IsUUID
+        >>> from dmock import IsUUID
         >>> uuid4() == IsUUID(version=4)
         True
         >>> "not-a-uuid" == IsUUID()
@@ -1900,7 +1900,7 @@ IS_UUID = IsUUID()
 Examples:
     >>> from uuid import uuid4
     >>> from dmock import DeclarativeMock
-    >>> from dmock.matchers import IS_UUID
+    >>> from dmock import IS_UUID
     >>> uuid4() == IS_UUID
     True
     >>> "not-a-uuid" == IS_UUID
@@ -1925,7 +1925,7 @@ class IsDataclass(Matcher):
     Examples:
         >>> from dataclasses import dataclass
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import IsDataclass
+        >>> from dmock import IsDataclass
         >>> @dataclass
         ... class Item:
         ...     name: str
@@ -1960,7 +1960,7 @@ IS_DATACLASS = IsDataclass()
 Examples:
     >>> from dataclasses import dataclass
     >>> from dmock import DeclarativeMock
-    >>> from dmock.matchers import IS_DATACLASS
+    >>> from dmock import IS_DATACLASS
     >>> @dataclass
     ... class Item:
     ...     name: str
@@ -1990,7 +1990,7 @@ class Args(Matcher):
         *args: Values or matchers combined by the subclass.
 
     Examples:
-        >>> from dmock.matchers import Equals, Or
+        >>> from dmock import Equals, Or
         >>> 1 == Or(1, 2)
         True
         >>> (1 | Equals(2)) == 2
@@ -2016,7 +2016,7 @@ class And(Args):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import And, GreaterThan, LessThan
+        >>> from dmock import And, GreaterThan, LessThan
         >>> class Service:
         ...     def fetch(self, key: int) -> str: ...
         >>> mock = DeclarativeMock(Service)
@@ -2043,7 +2043,7 @@ class Or(Args):
 
     Examples:
         >>> from dmock import DeclarativeMock
-        >>> from dmock.matchers import Or
+        >>> from dmock import Or
         >>> class Service:
         ...     def fetch(self, key: str) -> str: ...
         >>> mock = DeclarativeMock(Service)
