@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import math
 import re
 from abc import ABC, abstractmethod
@@ -357,6 +358,78 @@ class _NeverMatcher(Matcher):
 
 
 Nothing = Never = _NeverMatcher()
+
+
+class Capture(Matcher):
+    """Captures matched values for later inspection in assertions.
+
+    Wraps an optional inner `matcher` (default :data:`~dmock.Anything`). Every
+    time :meth:`matches` returns ``True``, the matched value is appended to
+    :attr:`values`. Because ``Capture`` is a :class:`Matcher`, it can be used
+    directly in ``expect`` / ``observe``, nested inside matchers such as
+    :class:`PartialMapping`, or combined with ``&`` and ``|``.
+
+    Note:
+        When an expectation has multiple arguments and ``Capture`` appears
+        before an argument that later mismatches, the value may still be
+        recorded while evaluating that expectation.
+
+    Args:
+        matcher: Inner value or matcher that must match for the value to be
+            captured. Defaults to :data:`~dmock.Anything`.
+
+    Examples:
+        >>> from dmock import Capture, DeclarativeMock, StartsWith
+        >>> cap = Capture(StartsWith("tok_"))
+        >>> class Service:
+        ...     def auth(self, token: str) -> bool: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("auth", cap).returns(True)
+        Expectation(auth(Capture(StartsWith('tok_'), values=[])))
+        >>> mock.auth("tok_123")
+        True
+        >>> cap.value
+        'tok_123'
+        >>> cap.values
+        ('tok_123',)
+    """
+
+    def __init__(self, matcher: object = Anything, /) -> None:
+        self._matcher = matcher
+        self._values: list[object] = []
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` matches the inner matcher, recording it if so."""
+        if not bool(self._matcher == value):
+            return False
+
+        self._values.append(value)
+        return True
+
+    @property
+    def value(self) -> object:
+        """Return the most recently captured value.
+
+        Raises:
+            LookupError: No value has been captured yet.
+        """
+        if not self._values:
+            raise LookupError("No value has been captured yet.")
+
+        return self._values[-1]
+
+    @property
+    def values(self) -> tuple[object, ...]:
+        """Return all captured values in capture order."""
+        return tuple(self._values)
+
+    @property
+    def has_value(self) -> bool:
+        """Return whether at least one value has been captured."""
+        return bool(self._values)
+
+    def __repr__(self) -> str:
+        return f"Capture({self._matcher!r}, values={self._values!r})"
 
 
 class AnythingOfType(Matcher):
@@ -1139,6 +1212,137 @@ class PartialMapping(Matcher):
 
     def __repr__(self) -> str:
         return f"PartialMapping({self._expected!r})"
+
+
+JsonValue: TypeAlias = (
+    None
+    | bool
+    | int
+    | float
+    | str
+    | Matcher
+    | Sequence["JsonValue"]
+    | Mapping[str, "JsonValue"]
+)
+
+
+class _JsonParserMixin:
+    """Shared JSON decoding for JSON matchers."""
+
+    def _parse_json(self, value: object, /) -> tuple[object, bool]:
+        """Decode a JSON string or bytes value, returning ``(parsed, ok)``."""
+        if not isinstance(value, (str, bytes, bytearray)):
+            return None, False
+
+        try:
+            return json.loads(value), True
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None, False
+
+
+class JsonOf(_JsonParserMixin, Matcher):
+    """Matches a JSON string or bytes whose decoded value equals `expected`.
+
+    Supports JSON objects, arrays, scalars, and nested :class:`Matcher`
+    instances. Values that are not ``str``, ``bytes``, or ``bytearray``, or
+    that are not valid JSON, do not match.
+
+    Args:
+        expected: Decoded JSON value or matcher to compare against.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, GreaterThan, JsonOf
+        >>> '{"a": 1, "b": [2, 3]}' == JsonOf({"a": GreaterThan(0), "b": [2, 3]})
+        True
+        >>> "[1, 2]" == JsonOf([1, 2])
+        True
+        >>> "42" == JsonOf(42)
+        True
+        >>> "not-json" == JsonOf({})
+        False
+        >>> class Service:
+        ...     def send(self, body: str) -> None: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("send", JsonOf({"ok": True})).returns(None)
+        Expectation(send(JsonOf({'ok': True})))
+        >>> mock.send('{"ok": true}')
+    """
+
+    def __init__(self, expected: JsonValue, /) -> None:
+        self._expected = expected
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` decodes as JSON equal to `expected`."""
+        parsed, ok = self._parse_json(value)
+        if not ok:
+            return False
+
+        return bool(self._expected == parsed)
+
+    def __repr__(self) -> str:
+        return f"JsonOf({self._expected!r})"
+
+
+class PartialJson(_JsonParserMixin, Matcher):
+    """Matches a JSON string or bytes partially against `expected`.
+
+    Dispatches by the kind of `expected`:
+
+    - :class:`~collections.abc.Mapping` delegates to :class:`PartialMapping`
+      (matches a JSON object containing every given pair; extra keys are
+      ignored).
+    - :class:`~collections.abc.Sequence` (other than ``str`` / ``bytes``)
+      delegates to :class:`Includes` on a JSON array (every expected element
+      must be present; extra elements are ignored).
+    - Scalars and :class:`Matcher` instances delegate to :class:`Equals`.
+
+    Args:
+        expected: Mapping, sequence, scalar, or matcher to partially match
+            against the decoded JSON value.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, GreaterThan, PartialJson
+        >>> '{"id": 7, "extra": true}' == PartialJson({"id": GreaterThan(0)})
+        True
+        >>> "[1, 2, 3]" == PartialJson([1, 3])
+        True
+        >>> "42" == PartialJson(42)
+        True
+        >>> "[1, 2]" == PartialJson({"id": 1})
+        False
+        >>> class Service:
+        ...     def send(self, body: str) -> None: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("send", PartialJson({"id": 7})).returns(None)
+        Expectation(send(PartialJson({'id': 7})))
+        >>> mock.send('{"id": 7, "status": "ok"}')
+    """
+
+    def __init__(self, expected: JsonValue, /) -> None:
+        self._expected = expected
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` decodes as JSON partially matching `expected`."""
+        parsed, ok = self._parse_json(value)
+        if not ok:
+            return False
+
+        if isinstance(self._expected, Mapping):
+            return PartialMapping(
+                cast("Mapping[object, object]", self._expected),
+            ).matches(parsed)
+
+        if isinstance(self._expected, Sequence) and not isinstance(
+            self._expected, (str, bytes, bytearray)
+        ):
+            return isinstance(parsed, list) and Includes(
+                *(cast("Sequence[object]", self._expected)),
+            ).matches(cast("list[object]", parsed))
+
+        return Equals(self._expected).matches(parsed)
+
+    def __repr__(self) -> str:
+        return f"PartialJson({self._expected!r})"
 
 
 class _InstanceAttributesMixin:

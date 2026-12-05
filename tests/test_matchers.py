@@ -29,8 +29,10 @@ from dmock import (
     Approx,
     Args,
     Attr,
+    Capture,
     CollectionOf,
     Contains,
+    DeclarativeMock,
     Empty,
     EndsWith,
     Equals,
@@ -44,6 +46,7 @@ from dmock import (
     IsDataclass,
     IsNow,
     IsUUID,
+    JsonOf,
     LessEquals,
     LessThan,
     MappingOf,
@@ -55,6 +58,7 @@ from dmock import (
     Not,
     Nothing,
     Or,
+    PartialJson,
     PartialMapping,
     PartialNamespace,
     Range,
@@ -74,6 +78,8 @@ from dmock._matchers import (
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence, Set
+
+    from dmock._matchers import JsonValue
 
 
 class TestAnything:
@@ -97,6 +103,52 @@ class TestAnything:
 
     def test_satisfies_matcher_protocol(self) -> None:
         assert isinstance(Anything, Matcher)
+
+
+class TestCapture:
+    def test_initial_state_before_capture(self) -> None:
+        # Arrange
+        cap = Capture()
+
+        # Act & Assert
+        assert cap.has_value is False
+        assert cap.values == ()
+        assert repr(cap) == "Capture(Anything, values=[])"
+        with pytest.raises(LookupError, match="No value has been captured yet"):
+            _ = cap.value
+
+    def test_captures_multiple_matching_values_and_ignores_mismatches(self) -> None:
+        # Arrange
+        cap = Capture(StartsWith("tok_"))
+
+        # Act
+        assert cap.matches("bad") is False
+        assert cap.matches("tok_1") is True
+        assert cap.matches("tok_2") is True
+
+        # Assert
+        assert cap.has_value is True
+        assert cap.value == "tok_2"
+        assert cap.values == ("tok_1", "tok_2")
+        assert repr(cap) == "Capture(StartsWith('tok_'), values=['tok_1', 'tok_2'])"
+
+    def test_works_inside_nested_matchers_and_declarative_mock(self) -> None:
+        # Arrange
+        class Gateway:
+            def send(self, payload: dict[str, object]) -> bool:
+                return False
+
+        token = Capture(StartsWith("tok_"))
+        mock = DeclarativeMock(Gateway)
+        mock.expect(Gateway.send, PartialMapping({"token": token})).returns(True).once()
+
+        # Act
+        result = mock.send({"token": "tok_abc", "extra": 1})
+
+        # Assert
+        assert result is True
+        assert token.value == "tok_abc"
+        mock.verify()
 
 
 class TestAnythingOfType:
@@ -972,6 +1024,117 @@ class TestPartialMapping:
 
     def test_satisfies_matcher_protocol(self) -> None:
         assert isinstance(PartialMapping({}), Matcher)
+
+
+class TestJsonOf:
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param('{"b": "two", "a": 1}', id="str"),
+            pytest.param(b'{"a": 1, "b": "two"}', id="bytes"),
+            pytest.param(bytearray(b'{"a": 1, "b": "two"}'), id="bytearray"),
+        ],
+    )
+    def test_matches_json_object_str_bytes_and_bytearray(self, payload: object) -> None:
+        assert JsonOf({"a": 1, "b": "two"}).matches(payload) is True
+
+    @pytest.mark.parametrize(
+        ("expected", "payload"),
+        [
+            pytest.param([1, 2, 3], "[1, 2, 3]", id="array"),
+            pytest.param("hello", '"hello"', id="string"),
+            pytest.param(42, "42", id="int"),
+            pytest.param(True, "true", id="bool"),
+            pytest.param(None, "null", id="null"),
+            pytest.param(
+                {"id": GreaterThan(0), "tags": AnyOrder(["a", "b"])},
+                '{"id": 5, "tags": ["b", "a"]}',
+                id="nested-matchers",
+            ),
+        ],
+    )
+    def test_matches_arrays_scalars_and_nested_matchers(
+        self, expected: JsonValue, payload: str
+    ) -> None:
+        assert JsonOf(expected).matches(payload) is True
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param('{"a": 1, "extra": 2}', id="extra-key"),
+            pytest.param("not json", id="invalid-json"),
+            pytest.param(b"\xff\xfe", id="invalid-utf8"),
+            pytest.param({"a": 1}, id="already-decoded-dict"),
+            pytest.param(123, id="non-str-int"),
+        ],
+    )
+    def test_rejects_mismatched_values_extra_keys_and_invalid_json(
+        self, payload: object
+    ) -> None:
+        assert JsonOf({"a": 1}).matches(payload) is False
+
+    def test_repr(self) -> None:
+        assert repr(JsonOf({"a": 1})) == "JsonOf({'a': 1})"
+
+
+class TestPartialJson:
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param('{"id": 7, "status": "ok", "extra": 123}', id="str-extra-key"),
+            pytest.param(b'{"id": 1, "status": "ok"}', id="bytes"),
+            pytest.param(bytearray(b'{"id": 2, "status": "ok"}'), id="bytearray"),
+        ],
+    )
+    def test_matches_json_object_ignoring_extra_keys(self, payload: object) -> None:
+        assert (
+            PartialJson({"id": GreaterThan(0), "status": "ok"}).matches(payload) is True
+        )
+
+    @pytest.mark.parametrize(
+        ("expected", "payload"),
+        [
+            pytest.param([1, 3], "[1, 2, 3]", id="array-subset"),
+            pytest.param(
+                [GreaterThan(0), "a"],
+                '[5, "a", "extra"]',
+                id="array-with-matcher",
+            ),
+            pytest.param("hello", '"hello"', id="string"),
+            pytest.param(42, "42", id="int"),
+            pytest.param(True, "true", id="bool"),
+            pytest.param(None, "null", id="null"),
+            pytest.param(GreaterThan(10), "42", id="top-level-matcher"),
+        ],
+    )
+    def test_matches_arrays_scalars_and_matchers(
+        self, expected: JsonValue, payload: str
+    ) -> None:
+        assert PartialJson(expected).matches(payload) is True
+
+    @pytest.mark.parametrize(
+        ("expected", "payload"),
+        [
+            pytest.param({"id": 1}, '{"other": 1}', id="missing-key"),
+            pytest.param({"id": 1}, '{"id": 2}', id="wrong-value"),
+            pytest.param({"id": 1}, "[1, 2]", id="object-vs-array"),
+            pytest.param({"id": 1}, '"id"', id="object-vs-string"),
+            pytest.param([1, 4], "[1, 2, 3]", id="array-missing-element"),
+            pytest.param(["a"], '"abc"', id="array-vs-string"),
+            pytest.param(["a"], '{"a": 1}', id="array-vs-object"),
+            pytest.param(42, "43", id="scalar-mismatch"),
+            pytest.param({"id": 1}, "not json", id="invalid-json"),
+            pytest.param({"id": 1}, b"\xff\xfe", id="invalid-utf8"),
+            pytest.param({"id": 1}, {"id": 1}, id="already-decoded-dict"),
+        ],
+    )
+    def test_rejects_mismatches_wrong_kinds_and_invalid_json(
+        self, expected: JsonValue, payload: object
+    ) -> None:
+        assert PartialJson(expected).matches(payload) is False
+
+    def test_repr(self) -> None:
+        assert repr(PartialJson({"a": 1})) == "PartialJson({'a': 1})"
 
 
 class TestNamespace:
