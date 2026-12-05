@@ -31,6 +31,7 @@ from dmock._types import (
 
 
 if TYPE_CHECKING:
+    import re
     from collections.abc import Awaitable, Callable, Coroutine, Sequence
     from typing import Any, Concatenate, Self
 
@@ -813,6 +814,7 @@ class Observation(ABC, Generic[T, P, R]):
         self,
         exc: E,
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[E], bool] | None = None,
         repeat: int = 1,
     ) -> Self: ...
@@ -821,6 +823,7 @@ class Observation(ABC, Generic[T, P, R]):
         self,
         exc: type[E],
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[E], bool] | None = None,
         repeat: int = 1,
     ) -> Self: ...
@@ -829,6 +832,7 @@ class Observation(ABC, Generic[T, P, R]):
         self,
         exc: E | type[E],
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[E], bool] | None = None,
         repeat: int = 1,
     ) -> Self:
@@ -837,8 +841,10 @@ class Observation(ABC, Generic[T, P, R]):
         Args:
             exc: Expected exception type (checked with ``isinstance``) or
                 exception instance (also checks ``str(actual) == str(exc)``).
+            match: Optional regex string or compiled pattern matched against
+                ``str(actual)`` via ``re.search``.
             condition: Optional predicate called with the raised exception
-                after `exc` matches.
+                after `exc` and `match` succeed.
             repeat: How many successive calls expect `exc`. Must be at least 1.
 
         Returns:
@@ -1516,6 +1522,7 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         self,
         exc: E,
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[E], bool] | None = None,
         repeat: int = 1,
     ) -> Self: ...
@@ -1524,6 +1531,7 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         self,
         exc: type[E],
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[E], bool] | None = None,
         repeat: int = 1,
     ) -> Self: ...
@@ -1538,11 +1546,12 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         self,
         exc: BaseException | type[BaseException],
         *,
+        match: str | re.Pattern[str] | None = None,
         condition: Callable[[Any], bool] | None = None,
         repeat: int = 1,
     ) -> Self:
-        if condition is not None:
-            self._append_outcome(RaiseCheck(exc, condition), repeat)
+        if condition is not None or match is not None:
+            self._append_outcome(RaiseCheck(exc, condition, match), repeat)
             return self
 
         self._append_outcome(RaiseOutcome(exc), repeat)

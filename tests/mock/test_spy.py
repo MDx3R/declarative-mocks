@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 from typing import Any
 
 import pytest
@@ -23,6 +24,7 @@ from dmock._exceptions import (
     NoMatchingCallError,
     UnexpectedCallError,
     UnexpectedObservationError,
+    UnregisteredCallError,
     UnsatisfiedObservationError,
 )
 from dmock._interaction import in_order
@@ -306,6 +308,66 @@ class TestBasicDispatch:
         ):
             spy.make_exc()
 
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            pytest.param(r"^bo+m$", id="str-regex"),
+            pytest.param(re.compile(r"oom"), id="compiled-pattern"),
+        ],
+    )
+    def test_raises_match_succeeds(self, pattern: str | re.Pattern[str]) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").raises(ValueError, match=pattern).once()
+
+        # Act & Assert
+        with pytest.raises(ValueError, match="boom"):
+            spy.do_something()
+
+        spy.verify()
+
+    def test_raises_match_mismatch_raises_unexpected_observation_error(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").raises(ValueError, match=r"^nope$")
+
+        # Act & Assert
+        with pytest.raises(
+            UnexpectedObservationError,
+            match=r"expected raise matching '\^nope\$', got ValueError\('boom'\)",
+        ):
+            spy.do_something()
+
+    def test_raises_match_combined_with_condition(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("do_something").raises(
+            ValueError,
+            match=r"boom",
+            condition=lambda exc: exc.args == ("boom",),
+        ).once()
+
+        # Act & Assert
+        with pytest.raises(ValueError, match="boom"):
+            spy.do_something()
+
+        spy.verify()
+
+    async def test_async_raises_match_succeeds(self) -> None:
+        # Arrange
+        class AsyncFailing:
+            async def fail(self) -> None:
+                raise RuntimeError("async boom 42")
+
+        spy = DeclarativeSpy(AsyncFailing())
+        spy.observe("fail").raises(RuntimeError, match=r"\d+").once()
+
+        # Act & Assert
+        with pytest.raises(RuntimeError, match="42"):
+            await spy.fail()
+
+        spy.verify()
+
     def test_condition_checks_configured_condition(self) -> None:
         # Arrange
         svc = MyService()
@@ -521,6 +583,48 @@ class TestPassthroughProxy:
 
         # Assert
         assert cls is DeclarativeSpy
+
+    def test_strict_mode_blocks_unhooked_sync_call(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService(), strict=True)
+
+        # Act & Assert
+        with pytest.raises(UnregisteredCallError, match="greet"):
+            spy.greet("ada")
+
+    async def test_strict_mode_blocks_unhooked_async_call(self) -> None:
+        # Arrange
+        spy = dspy(MyService(), strict=True)
+
+        # Act & Assert
+        with pytest.raises(UnregisteredCallError, match="aprocess_order"):
+            await spy.aprocess_order(1)
+
+    def test_strict_mode_allows_hooked_methods_data_attrs_and_dunders(self) -> None:
+        # Arrange
+        class WithDunderAndData:
+            def __init__(self) -> None:
+                self.value = 42
+
+            def greet(self, name: str) -> str:
+                return f"hi {name}"
+
+            def __custom__(self) -> str:
+                return "dunder"
+
+        spy = dspy(WithDunderAndData(), strict=True)
+        spy.observe("greet", "ada").returns("hi ada").once()
+
+        # Act
+        greeting = spy.greet("ada")
+        val = spy.value
+        dunder = spy.__custom__()
+
+        # Assert
+        assert greeting == "hi ada"
+        assert val == 42
+        assert dunder == "dunder"
+        spy.verify()
 
 
 # ---------------------------------------------------------------------------

@@ -30,11 +30,11 @@ result = mock.process_order(123)  # "processed"
 mock.verify()
 ```
 
-### `DeclarativeSpy(obj, /)` and `dspy(obj, /)`
+### `DeclarativeSpy(obj, /, *, strict=False)` and `dspy(obj, /, *, strict=False)`
 
-Constructs a pass-through spy wrapping a live object instance `obj` (positional-only). Passing a class/type raises `ConfigurationError`. `dspy(obj)` is a convenience factory equivalent to `DeclarativeSpy(obj)`.
+Constructs a pass-through spy wrapping a live object instance `obj` (positional-only). Passing a class/type raises `ConfigurationError`. `dspy(obj, strict=strict)` is a convenience factory equivalent to `DeclarativeSpy(obj, strict=strict)`.
 
-Unhooked attributes and methods delegate directly to `obj`. Methods registered via `observe()` still execute on `obj` (sync or async), while their arguments, call counts, ordering, and return values or raised exceptions are checked against the declared observations. Calling a hooked method with arguments that match no non-exhausted observation raises `UnexpectedCallError`.
+By default (`strict=False`), unhooked attributes and methods delegate directly to `obj`. With `strict=True`, accessing an unhooked callable attribute raises `UnexpectedCallError`, while non-callable data and dunder attributes still delegate. Methods registered via `observe()` still execute on `obj` (sync or async), while their arguments, call counts, ordering, and return values or raised exceptions are checked against the declared observations. Calling a hooked method with arguments that match no non-exhausted observation raises `UnexpectedCallError`.
 
 The names `observe` and `verify` are reserved for the DSL. If `obj` defines either, `DeclarativeSpy(obj)` raises `ConfigurationError` at construction time.
 
@@ -101,9 +101,9 @@ Raises `AttributeError` if `name` is not on the wrapped object. Raises `Configur
 
 Asserts that the real call returned (and did not raise) a value equal to `value` (`actual == value`). If `condition` is provided, calls `condition(actual)` after `value` matches and asserts it returns truthy. Raises `UnexpectedObservationError` if the real call raised, returned a different value, or `condition` returned falsy; otherwise returns the real value. `repeat` works as on `Expectation.returns`.
 
-### `… .raises(exc, *, condition=None, repeat=1)`
+### `… .raises(exc, *, match=None, condition=None, repeat=1)`
 
-Asserts that the real call raised `exc` (type checked via `isinstance`, or instance checked via matching type and `str(actual) == str(exc)`). If `condition` is provided, calls `condition(actual_exc)` after `exc` matches. Raises `UnexpectedObservationError` on mismatch; otherwise re-raises the real exception. `repeat` works as on `Expectation.raises`.
+Asserts that the real call raised `exc` (type checked via `isinstance`, or instance checked via matching type and `str(actual) == str(exc)`). If `match` is provided (a regex string or compiled pattern), checks `re.search(match, str(actual_exc))`. If `condition` is provided, calls `condition(actual_exc)` after `exc` and `match` succeed. Raises `UnexpectedObservationError` on mismatch; otherwise re-raises the real exception. `repeat` works as on `Expectation.raises`.
 
 ### `… .condition(func, *, repeat=1)`
 
