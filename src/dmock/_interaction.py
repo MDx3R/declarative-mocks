@@ -81,10 +81,18 @@ class Expectation(ABC, Generic[T, P, R]):
     def expect(
         self,
         name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+    ) -> Expectation[T, P2, R2]: ...
+
+    @overload
+    def expect(
+        self,
+        name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Expectation[T, P2, R2]: ...
 
     @overload
@@ -93,8 +101,7 @@ class Expectation(ABC, Generic[T, P, R]):
         name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+        *args: object,
     ) -> Expectation[T, P2, R2]: ...
 
     @overload
@@ -119,10 +126,18 @@ class Expectation(ABC, Generic[T, P, R]):
     def expect(
         self,
         name: Callable[Concatenate[T, P2], R2],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+    ) -> Expectation[T, P2, R2]: ...
+
+    @overload
+    def expect(
+        self,
+        name: Callable[Concatenate[T, P2], R2],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Expectation[T, P2, R2]: ...
 
     @overload
@@ -131,8 +146,7 @@ class Expectation(ABC, Generic[T, P, R]):
         name: Callable[Concatenate[T, P2], R2],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+        *args: object,
     ) -> Expectation[T, P2, R2]: ...
 
     @overload
@@ -514,7 +528,9 @@ class Expectation(ABC, Generic[T, P, R]):
 
     @property
     @abstractmethod
-    def requires(self) -> Sequence[Expectation[T, Any, Any] | Observation[T, Any, Any]]:
+    def requires(
+        self,
+    ) -> Sequence[Expectation[Any, Any, Any] | Observation[Any, Any, Any]]:
         """Prerequisites that must be satisfied before this expectation can match."""
         ...
 
@@ -637,10 +653,18 @@ class Observation(ABC, Generic[T, P, R]):
     def observe(
         self,
         name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+    ) -> Observation[T, P2, R2]: ...
+
+    @overload
+    def observe(
+        self,
+        name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Observation[T, P2, R2]: ...
 
     @overload
@@ -649,8 +673,7 @@ class Observation(ABC, Generic[T, P, R]):
         name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+        *args: object,
     ) -> Observation[T, P2, R2]: ...
 
     @overload
@@ -675,10 +698,18 @@ class Observation(ABC, Generic[T, P, R]):
     def observe(
         self,
         name: Callable[Concatenate[T, P2], R2],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+    ) -> Observation[T, P2, R2]: ...
+
+    @overload
+    def observe(
+        self,
+        name: Callable[Concatenate[T, P2], R2],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Observation[T, P2, R2]: ...
 
     @overload
@@ -687,8 +718,7 @@ class Observation(ABC, Generic[T, P, R]):
         name: Callable[Concatenate[T, P2], R2],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+        *args: object,
     ) -> Observation[T, P2, R2]: ...
 
     @overload
@@ -1158,7 +1188,9 @@ class Observation(ABC, Generic[T, P, R]):
 
     @property
     @abstractmethod
-    def requires(self) -> Sequence[Expectation[T, Any, Any] | Observation[T, Any, Any]]:
+    def requires(
+        self,
+    ) -> Sequence[Expectation[Any, Any, Any] | Observation[Any, Any, Any]]:
         """Prerequisites that must be satisfied before this observation can match."""
         ...
 
@@ -1335,10 +1367,18 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
     def expect(
         self,
         name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+    ) -> Expectation[T, P2, R2]: ...
+
+    @overload
+    def expect(
+        self,
+        name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Expectation[T, P2, R2]: ...
 
     @overload
@@ -1347,8 +1387,7 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+        *args: object,
     ) -> Expectation[T, P2, R2]: ...
 
     @overload
@@ -1373,10 +1412,18 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
     def expect(
         self,
         name: Callable[Concatenate[T, P2], R2],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+    ) -> Expectation[T, P2, R2]: ...
+
+    @overload
+    def expect(
+        self,
+        name: Callable[Concatenate[T, P2], R2],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Expectation[T, P2, R2]: ...
 
     @overload
@@ -1385,8 +1432,7 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         name: Callable[Concatenate[T, P2], R2],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+        *args: object,
     ) -> Expectation[T, P2, R2]: ...
 
     @overload
@@ -1405,7 +1451,7 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         /,
         *args: object,
         **kwargs: object,
-    ) -> Expectation[T, ..., object]: ...
+    ) -> Expectation[T, ..., Any]: ...
 
     def expect(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,
@@ -1429,10 +1475,18 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
     def observe(
         self,
         name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+    ) -> Observation[T, P2, R2]: ...
+
+    @overload
+    def observe(
+        self,
+        name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Observation[T, P2, R2]: ...
 
     @overload
@@ -1441,8 +1495,7 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         name: Callable[Concatenate[T, P2], Coroutine[Any, Any, R2]],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+        *args: object,
     ) -> Observation[T, P2, R2]: ...
 
     @overload
@@ -1467,10 +1520,18 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
     def observe(
         self,
         name: Callable[Concatenate[T, P2], R2],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+    ) -> Observation[T, P2, R2]: ...
+
+    @overload
+    def observe(
+        self,
+        name: Callable[Concatenate[T, P2], R2],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Observation[T, P2, R2]: ...
 
     @overload
@@ -1479,8 +1540,7 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         name: Callable[Concatenate[T, P2], R2],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P2.args,
-        **kwargs: P2.kwargs,
+        *args: object,
     ) -> Observation[T, P2, R2]: ...
 
     @overload
@@ -1659,7 +1719,9 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         return False
 
     @property
-    def requires(self) -> Sequence[Expectation[T, Any, Any] | Observation[T, Any, Any]]:
+    def requires(
+        self,
+    ) -> Sequence[Expectation[Any, Any, Any] | Observation[Any, Any, Any]]:
         return self._requires
 
     def _set_quantifier(self, q: Quantifier) -> Self:

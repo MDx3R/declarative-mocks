@@ -57,6 +57,8 @@ Registers an expectation for attribute `name`. `name` is a string or the unbound
 
 A string does not select argument or outcome types: `.returns` accepts `object` and `.runs` accepts `Callable[..., object]`. A method or property lets a type checker check `*args`/`**kwargs` and the chained `.returns` / `.runs` against that attribute. Async methods unwrap the coroutine result in that check. Runtime behavior is the same for both forms: only the attribute's presence on the spec is validated.
 
+> **Note:** `@staticmethod` and `@classmethod` attributes do not bind `self` on class access, so use the string form (`mock.expect("method", ...)`) for them. When combining `ANY_KWARGS` with a method reference and explicit positional arguments, place `ANY_KWARGS` immediately after the method reference (`mock.expect(MyService.fetch, ANY_KWARGS, "a")`).
+
 Raises `AttributeError` if `name` is not on the spec. Raises `ConfigurationError` if a callable or property has no usable name. Returns an `Expectation` for chaining outcomes and quantifiers.
 
 **Examples:**
@@ -95,6 +97,8 @@ Registers an observation for callable attribute `name` on the wrapped object. `n
 
 A method lets a type checker check `*args`/`**kwargs` and `.returns` / `.raises` against that method. Async methods unwrap the coroutine result in that check.
 
+> **Note:** As with `mock.expect(...)`, use the string form (`spy.observe("method", ...)`) for `@staticmethod` / `@classmethod` attributes, and place `ANY_KWARGS` immediately after a method reference (`spy.observe(MyService.fetch, ANY_KWARGS, "a")`).
+
 Raises `AttributeError` if `name` is not on the wrapped object. Raises `ConfigurationError` if `name` is not callable or cannot be resolved. Returns an `Observation` for chaining checks and quantifiers.
 
 ### `… .returns(value, /, *, condition=None, repeat=1)`
@@ -115,7 +119,7 @@ Registers a follow-up observation on the parent `DeclarativeSpy` and automatical
 
 ## Checks
 
-Composable predicate wrappers for `Observation` `condition` checks:
+Composable predicate wrappers for `Observation` `condition` checks (under strict type checking, pass an explicit type argument when wrapping unannotated lambdas, e.g. `Check[str](lambda s: ...)`):
 
 | Type / Operator                    | Role                                                       |
 | ---------------------------------- | ---------------------------------------------------------- |

@@ -1280,6 +1280,64 @@ class TestObjectAttributeForms:
         with pytest.raises(AttributeError):
             spy.observe(missing)
 
+    async def test_observe_method_with_any_args_and_any_kwargs_overloads(self) -> None:
+        # Arrange
+        class _Worker:
+            def run(self, task: str, *, job_id: int) -> str:
+                return f"{task}#{job_id}"
+
+            async def arun(self, task: str, *, job_id: int) -> str:
+                return f"a:{task}#{job_id}"
+
+        spy = DeclarativeSpy(_Worker())
+        (
+            spy.observe(_Worker.run, ANY_ARGS, ANY_KWARGS)
+            .returns("t1#1")
+            .once()
+            .observe(_Worker.run, ANY_KWARGS, ANY_ARGS)
+            .returns("t2#2")
+            .once()
+            .observe(_Worker.run, ANY_ARGS, job_id=3)
+            .returns("t3#3")
+            .once()
+            .observe(_Worker.run, ANY_KWARGS, "t4")
+            .returns("t4#4")
+            .once()
+        )
+        (
+            spy.observe(_Worker.arun, ANY_ARGS, ANY_KWARGS)
+            .returns("a:t1#1")
+            .once()
+            .observe(_Worker.arun, ANY_KWARGS, ANY_ARGS)
+            .returns("a:t2#2")
+            .once()
+            .observe(_Worker.arun, ANY_ARGS, job_id=3)
+            .returns("a:t3#3")
+            .once()
+            .observe(_Worker.arun, ANY_KWARGS, "t4")
+            .returns("a:t4#4")
+            .once()
+        )
+
+        # Act
+        sync_results = [
+            spy.run("t1", job_id=1),
+            spy.run("t2", job_id=2),
+            spy.run("t3", job_id=3),
+            spy.run("t4", job_id=4),
+        ]
+        async_results = [
+            await spy.arun("t1", job_id=1),
+            await spy.arun("t2", job_id=2),
+            await spy.arun("t3", job_id=3),
+            await spy.arun("t4", job_id=4),
+        ]
+
+        # Assert
+        assert sync_results == ["t1#1", "t2#2", "t3#3", "t4#4"]
+        assert async_results == ["a:t1#1", "a:t2#2", "a:t3#3", "a:t4#4"]
+        spy.verify()
+
     async def test_observe_preserves_original_function_identity(self) -> None:
         # Arrange
         svc = MyService()

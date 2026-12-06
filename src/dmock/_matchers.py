@@ -69,14 +69,16 @@ ANY_KWARGS = _AnyKwargsSentinel()
 
 Pass :data:`~dmock.ANY_KWARGS` among the positional arguments of
 :meth:`~dmock.DeclarativeMock.expect` or :meth:`~dmock.DeclarativeSpy.observe`
-(it is a sentinel, not a keyword).
+(it is a sentinel, not a keyword). When `name` is a typed method reference,
+pass :data:`~dmock.ANY_KWARGS` immediately after the method reference (before
+positional arguments); the string form accepts it in any positional slot.
 
 Examples:
     >>> from dmock import ANY_KWARGS, DeclarativeMock
     >>> class Service:
     ...     def fetch(self, key: str, **kwargs: object) -> str: ...
     >>> mock = DeclarativeMock(Service)
-    >>> mock.expect("fetch", "a", ANY_KWARGS).returns("ok")
+    >>> mock.expect(Service.fetch, ANY_KWARGS, "a").returns("ok")
     Expectation(fetch('a', ANY_KWARGS))
     >>> mock.fetch("a", extra=1)
     'ok'
