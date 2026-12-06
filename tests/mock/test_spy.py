@@ -25,6 +25,7 @@ from dmock._exceptions import (
     UnexpectedCallError,
     UnexpectedObservationError,
     UnregisteredCallError,
+    UnsatisfiedExpectationError,
     UnsatisfiedObservationError,
 )
 from dmock._interaction import in_order
@@ -1122,7 +1123,7 @@ class TestRepr:
 
 
 class TestReservedDslNames:
-    @pytest.mark.parametrize("name", ["observe", "verify"])
+    @pytest.mark.parametrize("name", ["mock", "observe", "verify"])
     def test_object_attribute_matching_dsl_raises(self, name: str) -> None:
         # Arrange
         def func(self: Any) -> None:
@@ -1710,3 +1711,229 @@ class TestInOrder:
 
         # Assert
         assert result == "hello"
+
+
+# ---------------------------------------------------------------------------
+# Partial mocking via spy.mock(...)
+# ---------------------------------------------------------------------------
+
+
+class TestSpyPartialMocking:
+    def test_mock_overrides_method_without_calling_real_implementation(self) -> None:
+        # Arrange
+        called = False
+
+        class _TrackedService:
+            def dangerous(self, x: int) -> int:
+                nonlocal called
+                called = True
+                return x * 10
+
+            def safe(self, x: int) -> int:
+                return x + 1
+
+        spy = DeclarativeSpy(_TrackedService())
+        spy.mock(_TrackedService.dangerous, 5).returns(99).once()
+
+        # Act
+        mocked_result = spy.dangerous(5)
+        real_result = spy.safe(5)
+
+        # Assert
+        assert called is False
+        assert mocked_result == 99
+        assert real_result == 6
+        spy.verify()
+
+    def test_mock_outcomes_returns_raises_runs_and_default(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.mock(MyService.greet, "a").returns("stub-a").once()
+        spy.mock(MyService.greet, "b").raises(ValueError("boom")).once()
+        spy.mock(MyService.greet, "c").raises(RuntimeError).once()
+        spy.mock(MyService.greet, "d").runs(lambda name: f"run:{name}").once()
+        spy.mock(MyService.do_something).once()
+
+        # Act & Assert
+        assert spy.greet("a") == "stub-a"
+        with pytest.raises(ValueError, match="boom"):
+            spy.greet("b")
+
+        with pytest.raises(RuntimeError):
+            spy.greet("c")
+
+        assert spy.greet("d") == "run:d"
+        assert spy.do_something() is not None
+        spy.verify()
+
+    async def test_mock_async_method_returns_raises_and_runs(self) -> None:
+        # Arrange
+        called = False
+
+        class _AsyncService:
+            async def fetch(self, key: str) -> str:
+                nonlocal called
+                called = True
+                return f"real:{key}"
+
+        async def _async_handler(key: str) -> str:
+            return f"async:{key}"
+
+        spy = DeclarativeSpy(_AsyncService())
+        spy.mock(_AsyncService.fetch, "a").returns("A").once()
+        spy.mock(_AsyncService.fetch, "b").runs(lambda key: f"sync:{key}").once()
+        spy.mock(_AsyncService.fetch, "c").runs(_async_handler).once()
+        spy.mock(_AsyncService.fetch, "d").raises(KeyError("missing")).once()
+
+        # Act & Assert
+        assert inspect.iscoroutinefunction(spy.fetch)
+        assert await spy.fetch("a") == "A"
+        assert await spy.fetch("b") == "sync:b"
+        assert await spy.fetch("c") == "async:c"
+        with pytest.raises(KeyError, match="missing"):
+            await spy.fetch("d")
+
+        assert called is False
+        spy.verify()
+
+    def test_mock_works_with_strict_spy(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService(), strict=True)
+        spy.mock(MyService.greet, "ada").returns("stubbed").once()
+
+        # Act & Assert
+        assert spy.greet("ada") == "stubbed"
+        with pytest.raises(UnregisteredCallError, match="do_something"):
+            spy.do_something()
+
+        spy.verify()
+
+    def test_mock_chaining_via_expect_enforces_order(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        (
+            spy.mock(MyService.do_something)
+            .returns("first")
+            .once()
+            .expect(MyService.greet, "ada")
+            .returns("second")
+            .once()
+        )
+
+        # Act & Assert
+        with pytest.raises(BlockedCallError):
+            spy.greet("ada")
+
+        assert spy.do_something() == "first"
+        assert spy.greet("ada") == "second"
+        spy.verify()
+
+    def test_in_order_between_observe_and_mock(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        exp = spy.mock("greet", "ada").returns("stubbed").once()
+        obs = spy.observe("process_order", 1).returns("ok").once()
+        in_order(obs, exp)
+
+        # Act & Assert
+        with pytest.raises(BlockedCallError):
+            spy.greet("ada")
+
+        assert spy.process_order(1) == "ok"
+        assert spy.greet("ada") == "stubbed"
+        spy.verify()
+
+    def test_unmet_mock_expectation_raises_on_verify(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.mock(MyService.greet, "ada").returns("stubbed").once()
+
+        # Act & Assert
+        with pytest.raises(UnsatisfiedExpectationError, match="greet"):
+            spy.verify()
+
+        assert spy.greet("ada") == "stubbed"
+
+    def test_mismatched_args_on_mocked_method_raises_no_matching_call_error(
+        self,
+    ) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.mock(MyService.greet, "ada").returns("stubbed").once()
+
+        # Act & Assert
+        with pytest.raises(NoMatchingCallError, match="greet"):
+            spy.greet("bob")
+
+        assert spy.greet("ada") == "stubbed"
+
+    def test_observe_then_mock_clash_raises_configuration_error(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe(MyService.greet, "ada").returns("hello").maybe()
+
+        # Act & Assert
+        with pytest.raises(
+            ConfigurationError, match="observation is already registered"
+        ):
+            spy.mock(MyService.greet, "bob")
+
+    def test_mock_then_observe_clash_raises_configuration_error(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.mock(MyService.greet, "ada").returns("stubbed").maybe()
+
+        # Act & Assert
+        with pytest.raises(
+            ConfigurationError, match="mock expectation is already registered"
+        ):
+            spy.observe(MyService.greet, "bob")
+
+    def test_mock_non_callable_attribute_raises_configuration_error(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="non-callable"):
+            spy.mock("value")
+
+    def test_mock_missing_attribute_raises_attribute_error(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+
+        # Act & Assert
+        with pytest.raises(AttributeError):
+            spy.mock("nonexistent")
+
+    async def test_mock_instance_callable_attribute(self) -> None:
+        # Arrange
+        called = False
+
+        def _sync_cb(x: int) -> int:
+            nonlocal called
+            called = True
+            return x + 1
+
+        async def _async_cb(x: int) -> int:
+            nonlocal called
+            called = True
+            return x + 2
+
+        class _WithCallbacks:
+            def __init__(self) -> None:
+                self.sync_cb = _sync_cb
+                self.async_cb = _async_cb
+
+        spy = DeclarativeSpy(_WithCallbacks())
+        spy.mock("sync_cb", 10).returns(100).once()
+        spy.mock("async_cb", 20).returns(200).once()
+
+        # Act
+        sync_result = spy.sync_cb(10)
+        async_result = await spy.async_cb(20)
+
+        # Assert
+        assert called is False
+        assert sync_result == 100
+        assert async_result == 200
+        spy.verify()

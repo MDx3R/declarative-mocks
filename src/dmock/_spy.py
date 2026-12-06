@@ -4,7 +4,7 @@ import inspect
 import re
 from dataclasses import dataclass
 from functools import wraps
-from typing import TYPE_CHECKING, Generic, final, overload
+from typing import TYPE_CHECKING, Generic, cast, final, overload
 
 from dmock._exceptions import (
     BlockedCallError,
@@ -15,6 +15,7 @@ from dmock._exceptions import (
     UnsatisfiedObservationError,
 )
 from dmock._interaction import Interaction, Mediator
+from dmock._mock import DeclarativeMock
 from dmock._protocols import T
 from dmock._registry import SpyRegistry
 from dmock._types import (
@@ -57,7 +58,7 @@ class _ObservationLookup(Generic[T]):
     rejected: tuple[Observation[T, ..., object], ...]
 
 
-_RESERVED_DSL_NAMES: frozenset[str] = frozenset({"observe", "verify"})
+_RESERVED_DSL_NAMES: frozenset[str] = frozenset({"mock", "observe", "verify"})
 
 
 class SpyMediator(Generic[T], Mediator[T]):
@@ -84,17 +85,20 @@ class DeclarativeSpy(Generic[T], _Base):
     Unhooked attributes and methods delegate directly to the wrapped object.
     Methods registered via :meth:`observe` still execute on the real object,
     while their arguments, call counts, ordering, and results or exceptions are
-    checked against the declared expectations.
+    checked against the declared expectations. Methods registered via
+    :meth:`mock` override the real implementation and return synthetic
+    outcomes without executing the underlying method.
 
-    The names ``observe`` and ``verify`` are reserved: an object that defines
-    either raises :class:`~dmock.ConfigurationError` at construction.
+    The names ``mock``, ``observe``, and ``verify`` are reserved: an object
+    that defines any of them raises :class:`~dmock.ConfigurationError` at
+    construction.
 
     Args:
         obj: Live object instance to wrap (not a class). Positional-only.
 
     Raises:
         ConfigurationError: If `obj` is a class/type, or defines a reserved DSL
-            name (``observe`` or ``verify``).
+            name (``mock``, ``observe``, or ``verify``).
 
     Examples:
         >>> from dmock import AnythingOfType, DeclarativeSpy
@@ -149,6 +153,11 @@ class DeclarativeSpy(Generic[T], _Base):
 
         self.__observations: list[Observation[T, ..., object]] = []
         self.__hooked: set[str] = set()
+        # NOTE: DeclarativeMock's static signature expects `type[T]`, but at
+        # runtime `unittest.mock.Mock(spec=obj)` accepts a live instance and
+        # exposes attributes set in `__init__` (not just class attributes),
+        # which lets `spy.mock(...)` override instance-level callables too.
+        self.__mock: DeclarativeMock[T] = DeclarativeMock(cast("type[T]", obj))
         self.__calls: list[RecordedCall] = []
         SpyRegistry.add(self)
 
@@ -289,6 +298,12 @@ class DeclarativeSpy(Generic[T], _Base):
                 f"(got {type(attr).__name__}: {attr!r})"
             )
 
+        if self.__is_mocked(resolved):
+            raise ConfigurationError(
+                f"Cannot register observation for {resolved!r}: "
+                "a mock expectation is already registered for this name."
+            )
+
         exp: Observation[T, ..., object] = Interaction[T, ..., object].observation(
             SpyMediator(self), resolved, args, kwargs
         )
@@ -296,13 +311,154 @@ class DeclarativeSpy(Generic[T], _Base):
         self.__hooked.add(resolved)
         return exp
 
+    @overload
+    def mock(
+        self,
+        name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_args: _AnyArgsSentinel,
+        any_kwargs: _AnyKwargsSentinel,
+        /,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def mock(
+        self,
+        name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_args: _AnyArgsSentinel,
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def mock(
+        self,
+        name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_kwargs: _AnyKwargsSentinel,
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def mock(
+        self,
+        name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def mock(
+        self,
+        name: Callable[Concatenate[T, P], R],
+        any_args: _AnyArgsSentinel,
+        any_kwargs: _AnyKwargsSentinel,
+        /,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def mock(
+        self,
+        name: Callable[Concatenate[T, P], R],
+        any_args: _AnyArgsSentinel,
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def mock(
+        self,
+        name: Callable[Concatenate[T, P], R],
+        any_kwargs: _AnyKwargsSentinel,
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def mock(
+        self,
+        name: Callable[Concatenate[T, P], R],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def mock(
+        self,
+        name: str,
+        /,
+        *args: object,
+        **kwargs: object,
+    ) -> Expectation[T, ..., Any]: ...
+
+    def mock(
+        self,
+        name: str | Callable[..., object],
+        /,
+        *args: object,
+        **kwargs: object,
+    ) -> Expectation[T, Any, Any]:
+        """Override callable attribute `name` on the spy without calling the real method.
+
+        `name` is a method name or an unbound method/callable taken from the
+        wrapped object's class. Calls to `name` through the spy do not execute
+        the underlying implementation and instead delegate to an internal
+        :class:`DeclarativeMock`.
+
+        Args:
+            name: Callable attribute on the wrapped object. Positional-only.
+            *args: Expected positional arguments, possibly matchers.
+            **kwargs: Expected keyword arguments, possibly matchers.
+
+        Returns:
+            An :class:`~dmock.Expectation` for chaining outcomes and
+            quantifiers.
+
+        Raises:
+            AttributeError: If `name` is not on the wrapped object.
+            ConfigurationError: If `name` is not callable, is already
+                registered via :meth:`observe`, or cannot be resolved.
+
+        Examples:
+            >>> from dmock import DeclarativeSpy
+            >>> class Service:
+            ...     def fetch(self, key: str) -> str:
+            ...         return key.upper()
+            >>> spy = DeclarativeSpy(Service())
+            >>> spy.mock(Service.fetch, "a").returns("mocked").once()
+            Expectation(fetch('a'))
+            >>> spy.fetch("a")
+            'mocked'
+            >>> spy.verify()
+        """
+        resolved = self.__spec_attribute_name(name)
+        attr = getattr(self.__obj, resolved)  # spec validation
+        if not callable(attr):
+            raise ConfigurationError(
+                f"Cannot register mock expectation for non-callable attribute "
+                f"'{resolved}' of {type(self.__obj).__name__!r} "
+                f"(got {type(attr).__name__}: {attr!r})"
+            )
+
+        if resolved in self.__hooked:
+            raise ConfigurationError(
+                f"Cannot register mock expectation for {resolved!r}: "
+                "an observation is already registered for this name."
+            )
+
+        return self.__mock.expect(resolved, *args, **kwargs)
+
     def verify(self) -> None:
-        """Verify that every registered observation meets its quantifier.
+        """Verify that every registered observation and mock expectation meets its quantifier.
 
         Raises:
             UnsatisfiedObservationError: One or more observations are unmet.
-                The message lists each as ``expected <constraint>, got <n>``
-                and includes the call history when any calls were dispatched.
+            UnsatisfiedExpectationError: One or more mock expectations are unmet.
 
         Examples:
             >>> from dmock import DeclarativeSpy, UnsatisfiedObservationError
@@ -320,19 +476,30 @@ class DeclarativeSpy(Generic[T], _Base):
             >>> spy.fetch("a")
             'A'
         """
-        unsatisfied = [e for e in self.__observations if not e.is_satisfied()]
-        if not unsatisfied:
-            return
+        unsatisfied_obs = [e for e in self.__observations if not e.is_satisfied()]
+        if unsatisfied_obs:
+            raise UnsatisfiedObservationError(unsatisfied_obs, self.__calls)
 
-        raise UnsatisfiedObservationError(unsatisfied, self.__calls)
+        self.__mock.verify()
 
     # -- Interception --
 
     def __getattr__(self, name: str) -> Any:
         attr = getattr(self.__obj, name)  # AttributeError if not on spec
-        if name not in self.__hooked:
-            return self.__unhooked_attr(name, attr)
+        if name in self.__hooked:
+            return self.__dispatcher(name, attr)
 
+        if not (name.startswith("__") and name.endswith("__")):
+            try:
+                return getattr(self.__mock, name)
+            except (AttributeError, UnregisteredCallError):
+                pass
+
+        return self.__unhooked_attr(name, attr)
+
+    # -- Internal dispatch --
+
+    def __dispatcher(self, name: str, attr: Any) -> Any:
         if inspect.iscoroutinefunction(attr) or inspect.iscoroutinefunction(
             getattr(attr, "__call__", None)  # noqa: B004
         ):
@@ -368,8 +535,6 @@ class DeclarativeSpy(Generic[T], _Base):
         # NOTE: should be unreachable as long as observe raises on a non-callable
         return attr  # pragma: no cover
 
-    # -- Internal dispatch --
-
     def __unhooked_attr(self, name: str, attr: Any) -> Any:
         if (
             self.__strict
@@ -379,6 +544,14 @@ class DeclarativeSpy(Generic[T], _Base):
             raise UnregisteredCallError(name, self.__calls)
 
         return attr
+
+    def __is_mocked(self, name: str) -> bool:
+        try:
+            getattr(self.__mock, name)
+        except (AttributeError, UnregisteredCallError):
+            return False
+        else:
+            return True
 
     def __dispatch(
         self,

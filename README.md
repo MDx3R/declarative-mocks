@@ -309,7 +309,6 @@ Look up the dmock source code and tests yourself, it's full of examples!
 Planned and under consideration for 0.6.0+:
 
 - **Scoped patching & callable mocks** - `with DeclarativePatch(...)` (with `dpatch(...)` as a shorthand) built on `unittest.mock.patch` for patching functions, class constructors, and module attributes with declarative expectations.
-- **Partial mocking on spies** - `spy.mock("method", *args, **kwargs)` to override specific methods on a `DeclarativeSpy` without executing the real implementation.
 - **Async observation checks** - `async def` predicates / `AsyncCheck` in `condition=` for `async def` methods on `DeclarativeSpy`.
 - **Detailed argument mismatch diffs** - pinpoint which argument or nested matcher key failed inside `UnexpectedCallError` candidates.
 - **Property observations on spies** - `spy.property(...)` to observe real property reads on `DeclarativeSpy`.

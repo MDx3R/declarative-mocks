@@ -34,9 +34,9 @@ mock.verify()
 
 Constructs a pass-through spy wrapping a live object instance `obj` (positional-only). Passing a class/type raises `ConfigurationError`. `dspy(obj, strict=strict)` is a convenience factory equivalent to `DeclarativeSpy(obj, strict=strict)`.
 
-By default (`strict=False`), unhooked attributes and methods delegate directly to `obj`. With `strict=True`, accessing an unhooked callable attribute raises `UnexpectedCallError`, while non-callable data and dunder attributes still delegate. Methods registered via `observe()` still execute on `obj` (sync or async), while their arguments, call counts, ordering, and return values or raised exceptions are checked against the declared observations. Calling a hooked method with arguments that match no non-exhausted observation raises `UnexpectedCallError`.
+By default (`strict=False`), unhooked attributes and methods delegate directly to `obj`. With `strict=True`, accessing an unhooked callable attribute raises `UnexpectedCallError`, while non-callable data and dunder attributes still delegate. Methods registered via `observe()` still execute on `obj` (sync or async), while their arguments, call counts, ordering, and return values or raised exceptions are checked against the declared observations. Methods registered via `mock()` override the real implementation without executing it and produce synthetic outcomes via an `Expectation`. Calling a hooked or mocked method with arguments that match no non-exhausted interaction raises `UnexpectedCallError`.
 
-The names `observe` and `verify` are reserved for the DSL. If `obj` defines either, `DeclarativeSpy(obj)` raises `ConfigurationError` at construction time.
+The names `mock`, `observe`, and `verify` are reserved for the DSL. If `obj` defines any of them, `DeclarativeSpy(obj)` raises `ConfigurationError` at construction time.
 
 **Usage sketch:**
 
@@ -50,6 +50,12 @@ spy.verify()
 ```
 
 ## Expectations
+
+### `spy.mock(name, /, *args, **kwargs)`
+
+Overrides callable attribute `name` on the spy without calling the real implementation on `obj`. Delegates to an internal `DeclarativeMock` and returns an `Expectation` supporting `.returns(...)`, `.raises(...)`, `.runs(...)`, quantifiers, ordering (`not_before` / `in_order`), and chained `.expect(...)` (which registers another partial mock on the spy).
+
+Raises `AttributeError` if `name` is not on `obj`. Raises `ConfigurationError` if `name` is not callable, cannot be resolved, or is already registered via `spy.observe()`.
 
 ### `mock.expect(name, /, *args, **kwargs)`
 
