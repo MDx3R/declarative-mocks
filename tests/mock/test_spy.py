@@ -1123,28 +1123,64 @@ class TestRepr:
 
 
 class TestReservedDslNames:
-    @pytest.mark.parametrize("name", ["mock", "observe", "verify"])
-    def test_object_attribute_matching_dsl_raises(self, name: str) -> None:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("mock", id="mock"),
+            pytest.param("observe", id="observe"),
+            pytest.param("verify", id="verify"),
+        ],
+    )
+    def test_observe_on_reserved_dsl_name_raises(self, name: str) -> None:
         # Arrange
         def func(self: Any) -> None:
             return None
 
         cls = type("CollidingObj", (), {name: func})
+        spy = DeclarativeSpy(cls())
 
         # Act & Assert
         with pytest.raises(ConfigurationError, match=name):
-            DeclarativeSpy(cls())
+            spy.observe(name)
 
-    def test_ordinary_object_still_constructs(self) -> None:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("mock", id="mock"),
+            pytest.param("observe", id="observe"),
+            pytest.param("verify", id="verify"),
+        ],
+    )
+    def test_mock_on_reserved_dsl_name_raises(self, name: str) -> None:
         # Arrange
-        spy = DeclarativeSpy(MyService())
-        spy.observe("greet", "ada").returns("hello")
+        def func(self: Any) -> None:
+            return None
+
+        cls = type("CollidingObj", (), {name: func})
+        spy = DeclarativeSpy(cls())
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match=name):
+            spy.mock(name)
+
+    def test_object_with_reserved_name_still_allows_other_methods(self) -> None:
+        # Arrange
+        class _CollidingService:
+            def verify(self) -> bool:
+                return True
+
+            def greet(self, name: str) -> str:
+                return f"hi {name}"
+
+        spy = DeclarativeSpy(_CollidingService())
+        spy.observe(_CollidingService.greet, "ada").returns("hi ada").once()
 
         # Act
         result = spy.greet("ada")
 
         # Assert
-        assert result == "hello"
+        assert result == "hi ada"
+        spy.verify()
 
 
 # ---------------------------------------------------------------------------
@@ -1265,6 +1301,64 @@ class TestObjectAttributeForms:
         # Act & Assert
         with pytest.raises(AttributeError):
             spy.observe(missing)
+
+    async def test_observe_method_with_any_args_and_any_kwargs_overloads(self) -> None:
+        # Arrange
+        class _Worker:
+            def run(self, task: str, *, job_id: int) -> str:
+                return f"{task}#{job_id}"
+
+            async def arun(self, task: str, *, job_id: int) -> str:
+                return f"a:{task}#{job_id}"
+
+        spy = DeclarativeSpy(_Worker())
+        (
+            spy.observe(_Worker.run, ANY_ARGS, ANY_KWARGS)
+            .returns("t1#1")
+            .once()
+            .observe(_Worker.run, ANY_KWARGS, ANY_ARGS)
+            .returns("t2#2")
+            .once()
+            .observe(_Worker.run, ANY_ARGS, job_id=3)
+            .returns("t3#3")
+            .once()
+            .observe(_Worker.run, ANY_KWARGS, "t4")
+            .returns("t4#4")
+            .once()
+        )
+        (
+            spy.observe(_Worker.arun, ANY_ARGS, ANY_KWARGS)
+            .returns("a:t1#1")
+            .once()
+            .observe(_Worker.arun, ANY_KWARGS, ANY_ARGS)
+            .returns("a:t2#2")
+            .once()
+            .observe(_Worker.arun, ANY_ARGS, job_id=3)
+            .returns("a:t3#3")
+            .once()
+            .observe(_Worker.arun, ANY_KWARGS, "t4")
+            .returns("a:t4#4")
+            .once()
+        )
+
+        # Act
+        sync_results = [
+            spy.run("t1", job_id=1),
+            spy.run("t2", job_id=2),
+            spy.run("t3", job_id=3),
+            spy.run("t4", job_id=4),
+        ]
+        async_results = [
+            await spy.arun("t1", job_id=1),
+            await spy.arun("t2", job_id=2),
+            await spy.arun("t3", job_id=3),
+            await spy.arun("t4", job_id=4),
+        ]
+
+        # Assert
+        assert sync_results == ["t1#1", "t2#2", "t3#3", "t4#4"]
+        assert async_results == ["a:t1#1", "a:t2#2", "a:t3#3", "a:t4#4"]
+        spy.verify()
 
     async def test_observe_preserves_original_function_identity(self) -> None:
         # Arrange
@@ -1711,6 +1805,30 @@ class TestInOrder:
 
         # Assert
         assert result == "hello"
+
+    def test_in_order_and_not_before_across_distinct_typed_specs(self) -> None:
+        # Arrange
+        class _Audit:
+            def record(self, event: str) -> bool:
+                return bool(event)
+
+        mock = DeclarativeMock(MyService)
+        spy = DeclarativeSpy(_Audit())
+        step1 = mock.expect(MyService.do_something).returns("a").once()
+        step2 = mock.expect(MyService.greet, "ada").returns("hi").once()
+        step3 = spy.observe(_Audit.record, "done").returns(True).once()
+        in_order(step1, step2)
+        step3.not_before(step1, step2)
+
+        # Act & Assert
+        with pytest.raises(UnexpectedCallError):
+            spy.record("done")
+
+        assert mock.do_something() == "a"
+        assert mock.greet("ada") == "hi"
+        assert spy.record("done") is True
+        mock.verify()
+        spy.verify()
 
 
 # ---------------------------------------------------------------------------

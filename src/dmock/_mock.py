@@ -78,8 +78,8 @@ class DeclarativeMock(Generic[T], _Base):
     Every spec method must be registered with :meth:`expect` before it is
     called. Dunder methods fall through to the internal ``Mock`` unless
     registered. The names ``expect``, ``property``, and ``verify`` are
-    reserved: a spec that defines any of them raises
-    :class:`~dmock.ConfigurationError` at construction.
+    reserved: attempting to register an expectation or property for any of
+    them raises :class:`~dmock.ConfigurationError`.
 
     Args:
         spec: Class or protocol whose attributes are allowed. Positional-only.
@@ -123,16 +123,6 @@ class DeclarativeMock(Generic[T], _Base):
 
     def __init__(self, spec: type[T] | ClassOf[T], /, **kwargs: object) -> None:
         self.__mock: Mock = Mock(spec=spec, **kwargs)
-        colliding = sorted(
-            name for name in _RESERVED_DSL_NAMES if hasattr(self.__mock, name)
-        )
-        if colliding:
-            names = ", ".join(repr(name) for name in colliding)
-            raise ConfigurationError(
-                f"Spec {spec.__name__!r} defines reserved DSL name(s) {names}. "
-                "Rename those attributes on the spec, or wrap a protocol without them."
-            )
-
         self.__expectations: list[Expectation[T, ..., object]] = []
         self.__hooked: set[str] = set()
         self.__properties: dict[str, object] = {}
@@ -154,10 +144,18 @@ class DeclarativeMock(Generic[T], _Base):
     def expect(
         self,
         name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def expect(
+        self,
+        name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload
@@ -166,8 +164,7 @@ class DeclarativeMock(Generic[T], _Base):
         name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+        *args: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload
@@ -192,10 +189,18 @@ class DeclarativeMock(Generic[T], _Base):
     def expect(
         self,
         name: Callable[Concatenate[T, P], R],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def expect(
+        self,
+        name: Callable[Concatenate[T, P], R],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload
@@ -204,8 +209,7 @@ class DeclarativeMock(Generic[T], _Base):
         name: Callable[Concatenate[T, P], R],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+        *args: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload
@@ -232,7 +236,7 @@ class DeclarativeMock(Generic[T], _Base):
         /,
         *args: object,
         **kwargs: object,
-    ) -> Any:
+    ) -> Expectation[T, Any, Any]:
         """Register an expectation for attribute `name` on the spec.
 
         `name` is an attribute name or the unbound method or property taken
@@ -252,8 +256,8 @@ class DeclarativeMock(Generic[T], _Base):
 
         Raises:
             AttributeError: If `name` is not on the spec.
-            ConfigurationError: If `name` is already a :meth:`property` stub,
-                or a callable or property name cannot be resolved.
+            ConfigurationError: If `name` is a reserved DSL name, is already
+                a :meth:`property` stub, or cannot be resolved.
 
         Examples:
             >>> from dmock import DeclarativeMock
@@ -266,6 +270,11 @@ class DeclarativeMock(Generic[T], _Base):
             'A'
         """
         resolved = self.__spec_attribute_name(name)
+        if resolved in _RESERVED_DSL_NAMES:
+            raise ConfigurationError(
+                f"Cannot register expectation for reserved DSL name {resolved!r}."
+            )
+
         getattr(self.__mock, resolved)  # spec validation
         if resolved in self.__properties:
             raise ConfigurationError(
@@ -298,9 +307,8 @@ class DeclarativeMock(Generic[T], _Base):
 
         Raises:
             AttributeError: If `name` is not on the spec.
-            ConfigurationError: If `name` is already registered via
-                :meth:`expect`, or a callable or property name cannot be
-                resolved.
+            ConfigurationError: If `name` is a reserved DSL name, is already
+                registered via :meth:`expect`, or cannot be resolved.
 
         Examples:
             >>> from dmock import DeclarativeMock
@@ -313,6 +321,11 @@ class DeclarativeMock(Generic[T], _Base):
             >>> mock.verify()
         """
         resolved = self.__spec_attribute_name(name)
+        if resolved in _RESERVED_DSL_NAMES:
+            raise ConfigurationError(
+                f"Cannot register property for reserved DSL name {resolved!r}."
+            )
+
         getattr(self.__mock, resolved)  # spec validation
         if resolved in self.__hooked:
             raise ConfigurationError(
@@ -370,6 +383,7 @@ class DeclarativeMock(Generic[T], _Base):
                 result = self.__dispatch(name, *args, **kwargs)
                 if inspect.isawaitable(result):
                     return await result
+
                 return result
 
             return async_dispatcher

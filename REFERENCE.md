@@ -17,7 +17,7 @@ Every spec method call must be preceded by a matching `expect()` registration; c
 
 Async methods on the spec are detected automatically: `expect()` and all outcomes (`returns`, `raises`, `runs`, quantifiers) work identically for async methods. The caller must `await` the call. The installed wrapper is a nested `async def`, so `inspect.iscoroutinefunction(mock.async_method)` is true on every supported Python (3.11-3.15).
 
-The names `expect`, `property`, and `verify` are reserved for the DSL. If the spec defines any of them, `DeclarativeMock(spec)` raises `ConfigurationError` at construction time (the real attribute would otherwise be shadowed by the DSL method).
+The names `expect`, `property`, and `verify` are reserved for the DSL. Attempting to register an expectation or property for any of them raises `ConfigurationError` (the real attribute would otherwise be shadowed by the DSL method).
 
 **Usage sketch:**
 
@@ -36,7 +36,7 @@ Constructs a pass-through spy wrapping a live object instance `obj` (positional-
 
 By default (`strict=False`), unhooked attributes and methods delegate directly to `obj`. With `strict=True`, accessing an unhooked callable attribute raises `UnexpectedCallError`, while non-callable data and dunder attributes still delegate. Methods registered via `observe()` still execute on `obj` (sync or async), while their arguments, call counts, ordering, and return values or raised exceptions are checked against the declared observations. Methods registered via `mock()` override the real implementation without executing it and produce synthetic outcomes via an `Expectation`. Calling a hooked or mocked method with arguments that match no non-exhausted interaction raises `UnexpectedCallError`.
 
-The names `mock`, `observe`, and `verify` are reserved for the DSL. If `obj` defines any of them, `DeclarativeSpy(obj)` raises `ConfigurationError` at construction time.
+The names `mock`, `observe`, and `verify` are reserved for the DSL. Attempting to register an observation or mock expectation for any of them raises `ConfigurationError`.
 
 **Usage sketch:**
 
@@ -62,6 +62,8 @@ Raises `AttributeError` if `name` is not on `obj`. Raises `ConfigurationError` i
 Registers an expectation for attribute `name`. `name` is a string or the unbound method or property from the spec class. Absence of `args`/`kwargs` after `name` means **no arguments** to the call, not a wildcard.
 
 A string does not select argument or outcome types: `.returns` accepts `object` and `.runs` accepts `Callable[..., object]`. A method or property lets a type checker check `*args`/`**kwargs` and the chained `.returns` / `.runs` against that attribute. Async methods unwrap the coroutine result in that check. Runtime behavior is the same for both forms: only the attribute's presence on the spec is validated.
+
+> **Note:** `@staticmethod` and `@classmethod` attributes do not bind `self` on class access, so use the string form (`mock.expect("method", ...)`) for them. When combining `ANY_KWARGS` with a method reference and explicit positional arguments, place `ANY_KWARGS` immediately after the method reference (`mock.expect(MyService.fetch, ANY_KWARGS, "a")`).
 
 Raises `AttributeError` if `name` is not on the spec. Raises `ConfigurationError` if a callable or property has no usable name. Returns an `Expectation` for chaining outcomes and quantifiers.
 
@@ -101,6 +103,8 @@ Registers an observation for callable attribute `name` on the wrapped object. `n
 
 A method lets a type checker check `*args`/`**kwargs` and `.returns` / `.raises` against that method. Async methods unwrap the coroutine result in that check.
 
+> **Note:** As with `mock.expect(...)`, use the string form (`spy.observe("method", ...)`) for `@staticmethod` / `@classmethod` attributes, and place `ANY_KWARGS` immediately after a method reference (`spy.observe(MyService.fetch, ANY_KWARGS, "a")`).
+
 Raises `AttributeError` if `name` is not on the wrapped object. Raises `ConfigurationError` if `name` is not callable or cannot be resolved. Returns an `Observation` for chaining checks and quantifiers.
 
 ### `… .returns(value, /, *, condition=None, repeat=1)`
@@ -121,7 +125,7 @@ Registers a follow-up observation on the parent `DeclarativeSpy` and automatical
 
 ## Checks
 
-Composable predicate wrappers for `Observation` `condition` checks:
+Composable predicate wrappers for `Observation` `condition` checks (under strict type checking, pass an explicit type argument when wrapping unannotated lambdas, e.g. `Check[str](lambda s: ...)`):
 
 | Type / Operator                    | Role                                                       |
 | ---------------------------------- | ---------------------------------------------------------- |

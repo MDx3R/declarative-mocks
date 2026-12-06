@@ -89,16 +89,15 @@ class DeclarativeSpy(Generic[T], _Base):
     :meth:`mock` override the real implementation and return synthetic
     outcomes without executing the underlying method.
 
-    The names ``mock``, ``observe``, and ``verify`` are reserved: an object
-    that defines any of them raises :class:`~dmock.ConfigurationError` at
-    construction.
+    The names ``mock``, ``observe``, and ``verify`` are reserved: attempting to
+    register an observation or mock expectation for any of them raises
+    :class:`~dmock.ConfigurationError`.
 
     Args:
         obj: Live object instance to wrap (not a class). Positional-only.
 
     Raises:
-        ConfigurationError: If `obj` is a class/type, or defines a reserved DSL
-            name (``mock``, ``observe``, or ``verify``).
+        ConfigurationError: If `obj` is a class/type.
 
     Examples:
         >>> from dmock import AnythingOfType, DeclarativeSpy
@@ -143,14 +142,6 @@ class DeclarativeSpy(Generic[T], _Base):
 
         self.__obj = obj
         self.__strict = strict
-        colliding = sorted(name for name in _RESERVED_DSL_NAMES if hasattr(obj, name))
-        if colliding:
-            names = ", ".join(repr(name) for name in colliding)
-            raise ConfigurationError(
-                f"Object {obj!r} has reserved DSL name(s) {names}. "
-                "Rename those attributes on the object."
-            )
-
         self.__observations: list[Observation[T, ..., object]] = []
         self.__hooked: set[str] = set()
         # NOTE: DeclarativeMock's static signature expects `type[T]`, but at
@@ -176,10 +167,18 @@ class DeclarativeSpy(Generic[T], _Base):
     def observe(
         self,
         name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+    ) -> Observation[T, P, R]: ...
+
+    @overload
+    def observe(
+        self,
+        name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Observation[T, P, R]: ...
 
     @overload
@@ -188,8 +187,7 @@ class DeclarativeSpy(Generic[T], _Base):
         name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+        *args: object,
     ) -> Observation[T, P, R]: ...
 
     @overload
@@ -214,10 +212,18 @@ class DeclarativeSpy(Generic[T], _Base):
     def observe(
         self,
         name: Callable[Concatenate[T, P], R],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+    ) -> Observation[T, P, R]: ...
+
+    @overload
+    def observe(
+        self,
+        name: Callable[Concatenate[T, P], R],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Observation[T, P, R]: ...
 
     @overload
@@ -226,8 +232,7 @@ class DeclarativeSpy(Generic[T], _Base):
         name: Callable[Concatenate[T, P], R],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+        *args: object,
     ) -> Observation[T, P, R]: ...
 
     @overload
@@ -254,7 +259,7 @@ class DeclarativeSpy(Generic[T], _Base):
         /,
         *args: object,
         **kwargs: object,
-    ) -> Any:
+    ) -> Observation[T, Any, Any]:
         """Register an observation for callable attribute `name` on the wrapped object.
 
         `name` is a method name or an unbound method/callable taken from the
@@ -274,8 +279,8 @@ class DeclarativeSpy(Generic[T], _Base):
 
         Raises:
             AttributeError: If `name` is not on the wrapped object.
-            ConfigurationError: If `name` is not callable or cannot be
-                resolved.
+            ConfigurationError: If `name` is a reserved DSL name, is not
+                callable, or cannot be resolved.
 
         Examples:
             >>> from dmock import DeclarativeSpy
@@ -289,6 +294,11 @@ class DeclarativeSpy(Generic[T], _Base):
             'A'
         """
         resolved = self.__spec_attribute_name(name)
+        if resolved in _RESERVED_DSL_NAMES:
+            raise ConfigurationError(
+                f"Cannot register observation for reserved DSL name {resolved!r}."
+            )
+
         attr = getattr(self.__obj, resolved)  # spec validation
         # TODO: add something similar to dmock
         if not callable(attr):
@@ -324,10 +334,18 @@ class DeclarativeSpy(Generic[T], _Base):
     def mock(
         self,
         name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def mock(
+        self,
+        name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload
@@ -336,8 +354,7 @@ class DeclarativeSpy(Generic[T], _Base):
         name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+        *args: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload
@@ -362,10 +379,18 @@ class DeclarativeSpy(Generic[T], _Base):
     def mock(
         self,
         name: Callable[Concatenate[T, P], R],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def mock(
+        self,
+        name: Callable[Concatenate[T, P], R],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload
@@ -374,8 +399,7 @@ class DeclarativeSpy(Generic[T], _Base):
         name: Callable[Concatenate[T, P], R],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+        *args: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload
@@ -437,6 +461,11 @@ class DeclarativeSpy(Generic[T], _Base):
             >>> spy.verify()
         """
         resolved = self.__spec_attribute_name(name)
+        if resolved in _RESERVED_DSL_NAMES:
+            raise ConfigurationError(
+                f"Cannot register mock expectation for reserved DSL name {resolved!r}."
+            )
+
         attr = getattr(self.__obj, resolved)  # spec validation
         if not callable(attr):
             raise ConfigurationError(
