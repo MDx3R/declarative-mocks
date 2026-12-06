@@ -293,22 +293,35 @@ assert spy.fetch("a") == "A"
 spy.verify()
 ```
 
-**dmock** is built on `unittest.mock`, has zero runtime dependencies, and doesn't patch anything. Unregistered mock calls fail immediately. Nothing on live modules or instances is rewritten.
+And scoped patching for modules, classes, and live instances via `with`:
+
+```python
+import math
+from dmock import AnythingOfType, DeclarativePatch
+
+# dpatch(target) is a shorthand for DeclarativePatch(target)
+with DeclarativePatch(math) as patched:
+    patched.expect(math.sqrt, AnythingOfType(int)).returns(99.0).once()
+    assert math.sqrt(9) == 99.0
+
+# Restored and verified automatically on exit
+assert math.sqrt(9) == 3.0
+```
+
+**dmock** is built on `unittest.mock` and has zero runtime dependencies. Unregistered mock calls fail immediately. Nothing on live modules or instances is rewritten when mocking or spying. Scoped patches restore and verify automatically when leaving `with`.
 
 Look up the dmock source code and tests yourself, it's full of examples!
 
 ## Limitations & non-goals
 
 - **No signature binding at runtime.** `expect("method", …)` and `observe("method", …)` check that `method` exists on the spec or object, not that the argument list matches the real signature at runtime.
-- **No automatic** `verify()` **outside pytest.** The pytest plugin checks every mock and spy when the test finishes. Other runners still need an explicit `verify()`.
-- **No global patching.** The library does not patch modules or instances. Construct a `DeclarativeMock` or wrap a live instance with `DeclarativeSpy` and pass it in.
-- **Not thread-safe.** Concurrent use of one mock or spy from multiple threads is out of scope.
+- **No automatic** `verify()` **outside pytest.** The pytest plugin checks every mock and spy when the test finishes (`DeclarativePatch` verifies on normal `with` exit). Other runners still need an explicit `verify()` for mocks and spies.
+- **Not thread-safe.** Concurrent use of one mock, spy, or patch from multiple threads is out of scope.
 
 ## Roadmap
 
 Planned and under consideration for 0.6.0+:
 
-- **Scoped patching & callable mocks** - `with DeclarativePatch(...)` (with `dpatch(...)` as a shorthand) built on `unittest.mock.patch` for patching functions, class constructors, and module attributes with declarative expectations.
 - **Partial mocking on spies** - `spy.mock("method", *args, **kwargs)` to override specific methods on a `DeclarativeSpy` without executing the real implementation.
 - **Async observation checks** - `async def` predicates / `AsyncCheck` in `condition=` for `async def` methods on `DeclarativeSpy`.
 - **Detailed argument mismatch diffs** - pinpoint which argument or nested matcher key failed inside `UnexpectedCallError` candidates.

@@ -2,7 +2,7 @@
 
 Catalog of the **public** DSL (everything is exported from `dmock`):
 
-- **Core**: `DeclarativeMock`, `DeclarativeSpy`, `Expectation`, `Observation`, `dmock`, `dspy`, `in_order`
+- **Core**: `DeclarativeMock`, `DeclarativePatch`, `DeclarativeSpy`, `Expectation`, `Observation`, `dmock`, `dpatch`, `dspy`, `in_order`
 - **Checks**: `Check`, `CheckAnd`, `CheckNot`, `CheckOr`
 - **Matchers**: `Matcher`, `ANY_ARGS`, `ANY_KWARGS`, and every matcher in the table below
 - **Exceptions**: `DeclarativeMockError`, `UnexpectedCallError`, `UnexpectedObservationError`, `UnsatisfiedExpectationError`, `UnsatisfiedObservationError`, `ConfigurationError`
@@ -47,6 +47,27 @@ spy = DeclarativeSpy(MyService())
 spy.observe(MyService.process_order, 123).returns("processed").once()
 result = spy.process_order(123)  # executes real method, checks return == "processed"
 spy.verify()
+```
+
+### `DeclarativePatch(target, /)` and `dpatch(target, /)`
+
+Scoped `with` patcher composing `unittest.mock.patch.object` and `DeclarativeMock`. `dpatch(target)` is a convenience factory equivalent to `DeclarativePatch(target)`.
+
+`target` may be a module, class, or live object instance. Inside the `with` block, `DeclarativePatch` exposes the same fluent DSL as `DeclarativeMock`:
+
+- `p.expect(name, /, *args, **kwargs)` patches callable attribute `name` on `target` (sync or `async def`) and registers an expectation.
+- `p.property(name, value, /)` patches attribute `name` on `target` directly with `value` (constants, singletons, mocks, or spies).
+- `p.verify()` verifies all registered expectations (also called automatically on normal `__exit__`). Every patched attribute is restored on `__exit__`.
+
+**Usage sketch:**
+
+```python
+from dmock import DeclarativePatch
+
+with DeclarativePatch(billing) as p:
+    p.expect(billing.send_email, "ada@example.com").returns(True).once()
+    p.property("client", mock_client)
+    billing.notify("ada@example.com")
 ```
 
 ## Expectations

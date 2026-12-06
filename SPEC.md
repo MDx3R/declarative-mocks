@@ -93,12 +93,18 @@ Until the quantifier is exhausted, leftover calls reuse the last outcome.
 
 Dependencies are a **dispatch-time guard only** and do not add new criteria to `verify()`. Unsatisfied prerequisites at the end of the test are caught by `verify()` through the normal quantifier check, not through dependency tracking.
 
-Cross-mock and cross-spy dependencies (prerequisites on a different `DeclarativeMock` or `DeclarativeSpy` instance) are supported.
+Cross-mock, cross-spy, and cross-patch dependencies (prerequisites on a different `DeclarativeMock`, `DeclarativeSpy`, or `DeclarativePatch` instance) are supported.
+
+## Scoped patching (`DeclarativePatch`)
+
+- `DeclarativePatch(target, /)` (and `dpatch(target, /)`) wraps a module, class, or live object instance `target` as a `with` context manager, composing `unittest.mock.patch.object` and `DeclarativeMock`.
+- `p.expect(name, /, *args, **kwargs)` patches callable attribute `name` on `target` (sync or `async def`) and registers a declarative expectation with the same outcomes, quantifiers, matchers, and ordering rules as `DeclarativeMock`. Multiple attributes on `target` may be patched in one `with` block.
+- `p.property(name, value, /)` patches attribute `name` on `target` directly with `value` (constants, singletons, or pre-built mocks/spies). Mixing `property()` and `expect()` for the same attribute raises `ConfigurationError`.
+- Exiting the `with` block always restores every patched attribute on `target`. On normal exit without an exception, `verify()` runs automatically; an exception raised inside the block is left in place.
 
 ## Non-goals
 
 - No signature binding at runtime: `expect` and `observe` check that the attribute exists on the spec or object, not that the argument list matches the real signature. When `name` is a method or property object, type checkers check arguments and outcomes statically.
-- No automatic `verify()` outside pytest. Other runners still need an explicit `verify()`.
-- No patching of modules or `sys.modules` (spies wrap explicit object instances via `DeclarativeSpy`).
+- No automatic `verify()` outside pytest for `DeclarativeMock` / `DeclarativeSpy`. Other runners still need an explicit `verify()` (`DeclarativePatch` verifies automatically on normal `__exit__`).
 - Not thread-safe.
 - Exact class names and internal algorithms.

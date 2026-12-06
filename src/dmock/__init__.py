@@ -75,6 +75,7 @@ from dmock._matchers import (
     StartsWith,
 )
 from dmock._mock import DeclarativeMock, dmock
+from dmock._patch import DeclarativePatch, dpatch
 from dmock._spy import DeclarativeSpy, dspy
 
 
@@ -111,6 +112,7 @@ __all__ = [
     "Contains",
     "DeclarativeMock",
     "DeclarativeMockError",
+    "DeclarativePatch",
     "DeclarativeSpy",
     "Empty",
     "EndsWith",
@@ -158,6 +160,7 @@ __all__ = [
     "UnsatisfiedExpectationError",
     "UnsatisfiedObservationError",
     "dmock",
+    "dpatch",
     "dspy",
     "in_order",
 ]
