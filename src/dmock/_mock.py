@@ -144,10 +144,18 @@ class DeclarativeMock(Generic[T], _Base):
     def expect(
         self,
         name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def expect(
+        self,
+        name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload
@@ -156,8 +164,7 @@ class DeclarativeMock(Generic[T], _Base):
         name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+        *args: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload
@@ -182,10 +189,18 @@ class DeclarativeMock(Generic[T], _Base):
     def expect(
         self,
         name: Callable[Concatenate[T, P], R],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+    ) -> Expectation[T, P, R]: ...
+
+    @overload
+    def expect(
+        self,
+        name: Callable[Concatenate[T, P], R],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload
@@ -194,8 +209,7 @@ class DeclarativeMock(Generic[T], _Base):
         name: Callable[Concatenate[T, P], R],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+        *args: object,
     ) -> Expectation[T, P, R]: ...
 
     @overload

@@ -158,10 +158,18 @@ class DeclarativeSpy(Generic[T], _Base):
     def observe(
         self,
         name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+    ) -> Observation[T, P, R]: ...
+
+    @overload
+    def observe(
+        self,
+        name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Observation[T, P, R]: ...
 
     @overload
@@ -170,8 +178,7 @@ class DeclarativeSpy(Generic[T], _Base):
         name: Callable[Concatenate[T, P], Coroutine[Any, Any, R]],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+        *args: object,
     ) -> Observation[T, P, R]: ...
 
     @overload
@@ -196,10 +203,18 @@ class DeclarativeSpy(Generic[T], _Base):
     def observe(
         self,
         name: Callable[Concatenate[T, P], R],
+        any_kwargs: _AnyKwargsSentinel,
         any_args: _AnyArgsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+    ) -> Observation[T, P, R]: ...
+
+    @overload
+    def observe(
+        self,
+        name: Callable[Concatenate[T, P], R],
+        any_args: _AnyArgsSentinel,
+        /,
+        **kwargs: object,
     ) -> Observation[T, P, R]: ...
 
     @overload
@@ -208,8 +223,7 @@ class DeclarativeSpy(Generic[T], _Base):
         name: Callable[Concatenate[T, P], R],
         any_kwargs: _AnyKwargsSentinel,
         /,
-        *args: P.args,
-        **kwargs: P.kwargs,
+        *args: object,
     ) -> Observation[T, P, R]: ...
 
     @overload

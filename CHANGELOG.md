@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.2] - 2026-12-06
+
+- Type `in_order()`, `.not_before()`, and `.requires` to accept `Any` so expectations and observations from different specs and signatures can be combined under strict type checking.
+- Defer reserved DSL name checks (`expect`, `property`, `verify` on `DeclarativeMock`; `observe`, `verify` on `DeclarativeSpy`) to registration time instead of raising at mock/spy construction, allowing specs/objects that define those attributes when they are not registered via the DSL.
+- Fix `ANY_ARGS` / `ANY_KWARGS` overloads on `expect()` and `observe()` (including chained calls) so wildcards work cleanly with typed method references without requiring omitted positional or keyword arguments, and support both `(ANY_ARGS, ANY_KWARGS)` and `(ANY_KWARGS, ANY_ARGS)` orderings.
+- Align `Interaction.expect(str, ...)` return type with `Expectation.expect(str, ...)`, parameterize `Check` docstring examples for strict type checkers, and document typing notes in `REFERENCE.md`.
+
 ## [0.5.1] - 2026-12-05
 
 - **Breaking**: Flatten the public API back into the root `dmock` module; remove the public `dmock.matchers`, `dmock.exceptions`, and `dmock.checks` subpackages.

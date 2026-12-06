@@ -1121,6 +1121,64 @@ class TestSpecAttributeForms:
         with pytest.raises(ConfigurationError):
             mock.expect("value")
 
+    async def test_expect_method_with_any_args_and_any_kwargs_overloads(self) -> None:
+        # Arrange
+        class _Worker:
+            def run(self, task: str, *, job_id: int) -> str:
+                raise NotImplementedError
+
+            async def arun(self, task: str, *, job_id: int) -> str:
+                raise NotImplementedError
+
+        mock = DeclarativeMock(_Worker)
+        (
+            mock.expect(_Worker.run, ANY_ARGS, ANY_KWARGS)
+            .returns("r1")
+            .once()
+            .expect(_Worker.run, ANY_KWARGS, ANY_ARGS)
+            .returns("r2")
+            .once()
+            .expect(_Worker.run, ANY_ARGS, job_id=3)
+            .returns("r3")
+            .once()
+            .expect(_Worker.run, ANY_KWARGS, "t4")
+            .returns("r4")
+            .once()
+        )
+        (
+            mock.expect(_Worker.arun, ANY_ARGS, ANY_KWARGS)
+            .returns("a1")
+            .once()
+            .expect(_Worker.arun, ANY_KWARGS, ANY_ARGS)
+            .returns("a2")
+            .once()
+            .expect(_Worker.arun, ANY_ARGS, job_id=3)
+            .returns("a3")
+            .once()
+            .expect(_Worker.arun, ANY_KWARGS, "t4")
+            .returns("a4")
+            .once()
+        )
+
+        # Act
+        sync_results = [
+            mock.run("t1", job_id=1),
+            mock.run("t2", job_id=2),
+            mock.run("t3", job_id=3),
+            mock.run("t4", job_id=4),
+        ]
+        async_results = [
+            await mock.arun("t1", job_id=1),
+            await mock.arun("t2", job_id=2),
+            await mock.arun("t3", job_id=3),
+            await mock.arun("t4", job_id=4),
+        ]
+
+        # Assert
+        assert sync_results == ["r1", "r2", "r3", "r4"]
+        assert async_results == ["a1", "a2", "a3", "a4"]
+        mock.verify()
+
 
 # ---------------------------------------------------------------------------
 # not_before

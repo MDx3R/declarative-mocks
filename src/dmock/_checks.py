@@ -25,8 +25,8 @@ class Check(Generic[T]):
 
     Examples:
         >>> from dmock import Check
-        >>> is_positive = Check(lambda x: x > 0)
-        >>> is_even = Check(lambda x: x % 2 == 0)
+        >>> is_positive = Check[int](lambda x: x > 0)
+        >>> is_even = Check[int](lambda x: x % 2 == 0)
         >>> (is_positive & is_even)(4)
         True
         >>> (is_positive & is_even)(3)
@@ -47,7 +47,7 @@ class Check(Generic[T]):
 
         Examples:
             >>> from dmock import Check
-            >>> non_empty = ~Check(lambda s: s == "")
+            >>> non_empty = ~Check[str](lambda s: s == "")
             >>> non_empty("hi")
             True
             >>> non_empty("")
@@ -60,7 +60,7 @@ class Check(Generic[T]):
 
         Examples:
             >>> from dmock import Check
-            >>> c = Check(lambda x: x > 0) & (lambda x: x < 10)
+            >>> c = Check[int](lambda x: x > 0) & (lambda x: x < 10)
             >>> c(5)
             True
             >>> c(12)
@@ -83,7 +83,7 @@ class Check(Generic[T]):
 
         Examples:
             >>> from dmock import Check
-            >>> c = Check(lambda x: x < 0) | (lambda x: x > 10)
+            >>> c = Check[int](lambda x: x < 0) | (lambda x: x > 10)
             >>> c(-1)
             True
             >>> c(5)
@@ -118,7 +118,7 @@ class CheckNot(Check[T]):
 
     Examples:
         >>> from dmock import CheckNot
-        >>> not_zero = CheckNot(lambda x: x == 0)
+        >>> not_zero = CheckNot[int](lambda x: x == 0)
         >>> not_zero(1)
         True
         >>> not_zero(0)
@@ -140,7 +140,7 @@ class CheckAnd(Check[T]):
 
     Examples:
         >>> from dmock import CheckAnd
-        >>> in_range = CheckAnd(lambda x: x >= 1, lambda x: x <= 5)
+        >>> in_range = CheckAnd[int](lambda x: x >= 1, lambda x: x <= 5)
         >>> in_range(3)
         True
         >>> in_range(6)
@@ -162,7 +162,7 @@ class CheckOr(Check[T]):
 
     Examples:
         >>> from dmock import CheckOr
-        >>> extreme = CheckOr(lambda x: x < 0, lambda x: x > 100)
+        >>> extreme = CheckOr[int](lambda x: x < 0, lambda x: x > 100)
         >>> extreme(150)
         True
         >>> extreme(50)
