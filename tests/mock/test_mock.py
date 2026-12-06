@@ -739,25 +739,61 @@ class TestRepr:
 
 
 class TestReservedDslNames:
-    @pytest.mark.parametrize("name", ["expect", "property", "verify"])
-    def test_spec_attribute_matching_dsl_raises(self, name: str) -> None:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("expect", id="expect"),
+            pytest.param("property", id="property"),
+            pytest.param("verify", id="verify"),
+        ],
+    )
+    def test_expect_on_reserved_dsl_name_raises(self, name: str) -> None:
         # Arrange
-        spec = type("CollidingSpec", (), {name: lambda: None})
+        def func(_: object) -> None:
+            return None
+
+        spec: type[object] = type("CollidingSpec", (), {name: func})
+        mock = DeclarativeMock(spec)
 
         # Act & Assert
         with pytest.raises(ConfigurationError, match=name):
-            DeclarativeMock(spec)
+            mock.expect(name)
 
-    def test_ordinary_spec_still_constructs(self) -> None:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("expect", id="expect"),
+            pytest.param("property", id="property"),
+            pytest.param("verify", id="verify"),
+        ],
+    )
+    def test_property_on_reserved_dsl_name_raises(self, name: str) -> None:
         # Arrange
-        mock = DeclarativeMock(MyService)
-        mock.expect("do_something").returns("ok")
+        spec: type[object] = type("CollidingSpec", (), {name: 1})
+        mock = DeclarativeMock(spec)
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match=name):
+            mock.property(name, 2)
+
+    def test_spec_with_reserved_name_still_allows_other_methods(self) -> None:
+        # Arrange
+        class _CollidingService:
+            def verify(self) -> bool:
+                return True
+
+            def ping(self) -> str:
+                return "pong"
+
+        mock = DeclarativeMock(_CollidingService)
+        mock.expect(_CollidingService.ping).returns("ok").once()
 
         # Act
-        result = mock.do_something()
+        result = mock.ping()
 
         # Assert
         assert result == "ok"
+        mock.verify()
 
 
 # ---------------------------------------------------------------------------

@@ -1122,28 +1122,43 @@ class TestRepr:
 
 
 class TestReservedDslNames:
-    @pytest.mark.parametrize("name", ["observe", "verify"])
-    def test_object_attribute_matching_dsl_raises(self, name: str) -> None:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("observe", id="observe"),
+            pytest.param("verify", id="verify"),
+        ],
+    )
+    def test_observe_on_reserved_dsl_name_raises(self, name: str) -> None:
         # Arrange
         def func(self: Any) -> None:
             return None
 
         cls = type("CollidingObj", (), {name: func})
+        spy = DeclarativeSpy(cls())
 
         # Act & Assert
         with pytest.raises(ConfigurationError, match=name):
-            DeclarativeSpy(cls())
+            spy.observe(name)
 
-    def test_ordinary_object_still_constructs(self) -> None:
+    def test_object_with_reserved_name_still_allows_other_methods(self) -> None:
         # Arrange
-        spy = DeclarativeSpy(MyService())
-        spy.observe("greet", "ada").returns("hello")
+        class _CollidingService:
+            def verify(self) -> bool:
+                return True
+
+            def greet(self, name: str) -> str:
+                return f"hi {name}"
+
+        spy = DeclarativeSpy(_CollidingService())
+        spy.observe(_CollidingService.greet, "ada").returns("hi ada").once()
 
         # Act
         result = spy.greet("ada")
 
         # Assert
-        assert result == "hello"
+        assert result == "hi ada"
+        spy.verify()
 
 
 # ---------------------------------------------------------------------------
@@ -1710,3 +1725,27 @@ class TestInOrder:
 
         # Assert
         assert result == "hello"
+
+    def test_in_order_and_not_before_across_distinct_typed_specs(self) -> None:
+        # Arrange
+        class _Audit:
+            def record(self, event: str) -> bool:
+                return bool(event)
+
+        mock = DeclarativeMock(MyService)
+        spy = DeclarativeSpy(_Audit())
+        step1 = mock.expect(MyService.do_something).returns("a").once()
+        step2 = mock.expect(MyService.greet, "ada").returns("hi").once()
+        step3 = spy.observe(_Audit.record, "done").returns(True).once()
+        in_order(step1, step2)
+        step3.not_before(step1, step2)
+
+        # Act & Assert
+        with pytest.raises(UnexpectedCallError):
+            spy.record("done")
+
+        assert mock.do_something() == "a"
+        assert mock.greet("ada") == "hi"
+        assert spy.record("done") is True
+        mock.verify()
+        spy.verify()
