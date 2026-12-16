@@ -199,6 +199,7 @@ Every matcher reads left-to-right from the actual argument: **`value` → `Match
 | `NoItems(expected)`                          | Collection where no item matches `expected`                                                                |
 | `CollectionOf(expected)`                     | Same sequence, set, or mapping kind                                                                        |
 | `SequenceOf(expected)`                       | Same sequence elements, in order                                                                           |
+| `PartialSequence(expected, *, contiguous=False)` | Sequence containing `expected` items in order (or consecutively when `contiguous=True`)                |
 | `SetOf(expected)`                            | Same set elements                                                                                          |
 | `PartialSet(expected)`                       | Set containing every item in `expected` (extra items ignored)                                              |
 | `SubsetOf(expected)`                         | Set whose every element is allowed by `expected`                                                           |

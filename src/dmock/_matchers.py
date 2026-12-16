@@ -1419,6 +1419,73 @@ class SequenceOf(Matcher):
         return f"SequenceOf({self._expected!r})"
 
 
+class PartialSequence(Matcher):
+    """Matches a sequence that contains the items of `expected` in order.
+
+    A set or mapping does not match. By default (`contiguous=False`), extra
+    items may appear before, between, or after the expected items. When
+    `contiguous=True`, the expected items must appear consecutively as a slice.
+
+    Args:
+        expected: Sequence of values or :class:`Matcher`s that must appear in
+            order.
+        contiguous: When True, require `expected` to match a contiguous slice.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, GreaterThan, PartialSequence
+        >>> [1, 2, 3, 4] == PartialSequence([1, 3])
+        True
+        >>> [1, 2, 3, 4] == PartialSequence([3, 1])
+        False
+        >>> [1, 2, 3, 4] == PartialSequence([2, 3], contiguous=True)
+        True
+        >>> [1, 2, 3, 4] == PartialSequence([1, 3], contiguous=True)
+        False
+        >>> class Service:
+        ...     def log(self, steps: list[str]) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("log", PartialSequence(["start", "done"])).returns("ok")
+        Expectation(log(PartialSequence(['start', 'done'], contiguous=False)))
+        >>> mock.log(["start", "work", "done"])
+        'ok'
+    """
+
+    def __init__(
+        self, expected: Sequence[object], /, *, contiguous: bool = False
+    ) -> None:
+        self._expected = expected
+        self._contiguous = contiguous
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` is a sequence containing `expected` in order."""
+        if not isinstance(value, Sequence):
+            return False
+
+        value = cast("Sequence[object]", value)
+        expected = self._expected
+        if not expected:
+            return True
+
+        if len(value) < len(expected):
+            return False
+
+        if self._contiguous:
+            width = len(expected)
+            return any(
+                all(
+                    exp == act
+                    for exp, act in zip(expected, value[i : i + width], strict=True)
+                )
+                for i in range(len(value) - width + 1)
+            )
+
+        it = iter(value)
+        return all(any(exp == act for act in it) for exp in expected)
+
+    def __repr__(self) -> str:
+        return f"PartialSequence({self._expected!r}, contiguous={self._contiguous})"
+
+
 class SetOf(Matcher):
     """Matches a set with the same elements.
 

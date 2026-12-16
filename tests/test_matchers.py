@@ -70,6 +70,7 @@ from dmock import (
     PartialJson,
     PartialMapping,
     PartialNamespace,
+    PartialSequence,
     PartialSet,
     Range,
     Regex,
@@ -1017,6 +1018,93 @@ class TestSequenceOf:
 
     def test_satisfies_matcher_protocol(self) -> None:
         assert isinstance(SequenceOf([]), Matcher)
+
+
+class TestPartialSequence:
+    @pytest.mark.parametrize(
+        ("value", "expected", "matched"),
+        [
+            pytest.param([1, 2, 3, 4], [1, 3], True, id="subsequence-with-gaps"),
+            pytest.param((1, 2, 3, 4), [2, 3], True, id="tuple-contiguous"),
+            pytest.param([1, 2, 3, 4], [3, 1], False, id="wrong-order"),
+            pytest.param([1, 2, 3], [1, 1], False, id="duplicate-needed"),
+            pytest.param([1, 2, 1], [1, 1], True, id="duplicate-present"),
+            pytest.param([1, 2], [1, 2, 3], False, id="too-short"),
+            pytest.param([1, 2], [], True, id="empty-expected"),
+            pytest.param([], [], True, id="both-empty"),
+            pytest.param("abcd", ["a", "c"], True, id="str-sequence"),
+            pytest.param({1, 2, 3}, [1, 2], False, id="set-rejected"),
+            pytest.param({1: "a", 2: "b"}, [1, 2], False, id="dict-rejected"),
+            pytest.param(123, [1], False, id="int-rejected"),
+        ],
+    )
+    def test_matches_non_contiguous_by_default(
+        self,
+        value: object,
+        expected: Sequence[object],
+        matched: bool,
+    ) -> None:
+        assert PartialSequence(expected).matches(value) is matched
+
+    @pytest.mark.parametrize(
+        ("value", "expected", "matched"),
+        [
+            pytest.param([1, 2, 3, 4], [2, 3], True, id="middle-slice"),
+            pytest.param([1, 2, 3, 4], [1, 2], True, id="prefix-slice"),
+            pytest.param([1, 2, 3, 4], [3, 4], True, id="suffix-slice"),
+            pytest.param([1, 2, 3, 4], [1, 3], False, id="gap-rejected"),
+            pytest.param([1, 2, 3, 4], [3, 2], False, id="wrong-order"),
+            pytest.param([1, 2], [1, 2, 3], False, id="too-short"),
+            pytest.param([1, 2], [], True, id="empty-expected"),
+            pytest.param({1, 2, 3}, [1, 2], False, id="set-rejected"),
+        ],
+    )
+    def test_matches_contiguous_slice(
+        self,
+        value: object,
+        expected: Sequence[object],
+        matched: bool,
+    ) -> None:
+        assert PartialSequence(expected, contiguous=True).matches(value) is matched
+
+    def test_matches_nested_matchers(self) -> None:
+        assert PartialSequence([StartsWith("a"), GreaterThan(5)]).matches(
+            ["xx", "ab", 1, 10]
+        )
+        assert (
+            PartialSequence([StartsWith("a"), GreaterThan(5)], contiguous=True).matches(
+                ["xx", "ab", 1, 10]
+            )
+            is False
+        )
+        assert PartialSequence(
+            [StartsWith("a"), GreaterThan(5)], contiguous=True
+        ).matches(["xx", "ab", 10])
+
+    def test_repr(self) -> None:
+        assert (
+            repr(PartialSequence([1, 2])) == "PartialSequence([1, 2], contiguous=False)"
+        )
+        assert (
+            repr(PartialSequence([1, 2], contiguous=True))
+            == "PartialSequence([1, 2], contiguous=True)"
+        )
+
+    def test_satisfies_matcher_protocol(self) -> None:
+        assert isinstance(PartialSequence([]), Matcher)
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Service:
+            def log(self, steps: list[str]) -> str:
+                return ""
+
+        mock = DeclarativeMock(Service)
+        mock.expect(Service.log, PartialSequence(["start", "done"])).returns(
+            "ok"
+        ).once()
+
+        assert mock.log(["start", "work", "done"]) == "ok"
+        mock.verify()
 
 
 class TestSetOf:
