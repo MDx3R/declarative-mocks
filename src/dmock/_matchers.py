@@ -1472,10 +1472,7 @@ class PartialSequence(Matcher):
         if self._contiguous:
             width = len(expected)
             return any(
-                all(
-                    exp == act
-                    for exp, act in zip(expected, value[i : i + width], strict=True)
-                )
+                all(expected[j] == value[i + j] for j in range(width))
                 for i in range(len(value) - width + 1)
             )
 
