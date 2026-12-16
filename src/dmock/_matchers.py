@@ -1305,36 +1305,6 @@ class CollectionOf(Matcher):
         return f"CollectionOf({self._expected!r})"
 
 
-def _match_distinct(actual: list[object], expected: list[object]) -> bool:
-    """Return whether each item in `expected` can pair with a distinct item in `actual`."""
-    candidates = [
-        [index for index, candidate in enumerate(actual) if wanted == candidate]
-        for wanted in expected
-    ]
-    if any(not options for options in candidates):
-        return False
-
-    used = [False] * len(actual)
-
-    def assign(start: int) -> bool:
-        if start == len(expected):
-            return True
-
-        for index in candidates[start]:
-            if used[index]:
-                continue
-
-            used[index] = True
-            if assign(start + 1):
-                return True
-
-            used[index] = False
-
-        return False
-
-    return assign(0)
-
-
 class AnyOrder(Matcher):
     """Matches a collection that has the same items in any order.
 
@@ -1376,7 +1346,32 @@ class AnyOrder(Matcher):
         if len(actual) != len(expected):
             return False
 
-        return _match_distinct(actual, expected)
+        candidates = [
+            [index for index, candidate in enumerate(actual) if wanted == candidate]
+            for wanted in expected
+        ]
+        if any(not options for options in candidates):
+            return False
+
+        used = [False] * len(actual)
+
+        def assign(start: int) -> bool:
+            if start == len(expected):
+                return True
+
+            for index in candidates[start]:
+                if used[index]:
+                    continue
+
+                used[index] = True
+                if assign(start + 1):
+                    return True
+
+                used[index] = False
+
+            return False
+
+        return assign(0)
 
     def __repr__(self) -> str:
         return f"AnyOrder({list(self._items)!r})"
@@ -1466,11 +1461,11 @@ class PartialSet(Matcher):
     """Matches a set that contains every expected item.
 
     Extra items in the matched set are ignored. A sequence or mapping does not
-    match. When `expected` contains :class:`Matcher` items, each expected item
-    is paired with a distinct element of the set.
+    match.
 
     Args:
-        expected: Items that must be present in the matched set.
+        expected: Items (values or :class:`Matcher`s) that must be present in
+            the matched set.
 
     Examples:
         >>> from dmock import DeclarativeMock, PartialSet
@@ -1497,15 +1492,12 @@ class PartialSet(Matcher):
             return False
 
         value = cast("Set[object]", value)
-        if not any(isinstance(item, Matcher) for item in self._expected):
-            return all(item in value for item in self._expected)
-
-        actual = list(value)
-        expected = list(self._expected)
-        if len(actual) < len(expected):
-            return False
-
-        return _match_distinct(actual, expected)
+        return all(
+            any(item == actual for actual in value)
+            if isinstance(item, Matcher)
+            else item in value
+            for item in self._expected
+        )
 
     def __repr__(self) -> str:
         return f"PartialSet({self._expected!r})"
