@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from typing import Any
 
     Predicate = Callable[[Any], bool]
+    TransformFn = Callable[[Any], object]
 
 
 class _AnyArgsSentinel:
@@ -100,7 +101,7 @@ class Matcher(ABC, _Base):
     """Predicate used in expectation arguments.
 
     Implement :meth:`matches` to add a custom matcher. Built-in matchers already
-    satisfy this protocol. Use ``&``, ``|``, and ``~`` to combine matchers.
+    satisfy this protocol. Use ``&``, ``|``, ``^``, and ``~`` to combine matchers.
 
     Examples:
         >>> from dmock import DeclarativeMock
@@ -291,6 +292,57 @@ class Matcher(ABC, _Base):
         """
         if not isinstance(other, Matcher):
             return Or(Equals(other), self)
+
+        return NotImplemented
+
+    def __xor__(self, other: object) -> Matcher:
+        """Return a matcher that requires exactly one side to match.
+
+        A non-matcher `other` is wrapped in :class:`Equals`. ``left ^ right``
+        is :class:`Either`.
+
+        Args:
+            other: Matcher, or a plain object compared with ``==``.
+
+        Returns:
+            An :class:`Either` matcher.
+
+        Examples:
+            >>> from dmock import Includes, StartsWith
+            >>> StartsWith("a") ^ Includes("b")
+            Either(StartsWith('a'), Includes('b'))
+            >>> (StartsWith("a") ^ Includes("b")) == "ac"
+            True
+            >>> (StartsWith("a") ^ Includes("b")) == "ab"
+            False
+        """
+        if not isinstance(other, Matcher):
+            other = Equals(other)
+
+        return Either(self, other)
+
+    def __rxor__(self, other: object) -> Matcher:
+        """Return a matcher that requires exactly one side to match.
+
+        Used when the left operand is not a :class:`Matcher`. A matcher on
+        the left is handled by :meth:`__xor__`.
+
+        Args:
+            other: Plain object compared with ``==``.
+
+        Returns:
+            An :class:`Either` matcher, or ``NotImplemented`` when `other` is
+            already a :class:`Matcher`.
+
+        Examples:
+            >>> from dmock import Equals
+            >>> 1 ^ Equals(2)
+            Either(Equals(1), Equals(2))
+            >>> (1 ^ Equals(2)) == 1
+            True
+        """
+        if not isinstance(other, Matcher):
+            return Either(Equals(other), self)
 
         return NotImplemented
 
@@ -664,6 +716,98 @@ class MatchedBy(Matcher):
         return f"MatchedBy({self._predicate!r})"
 
 
+class Transform(Matcher):
+    """Applies `fn` to the value and matches the result against `expected`.
+
+    Exceptions raised by `fn` are not caught. Combine with :class:`InstanceOf`
+    (for example ``InstanceOf(str) & Transform(str.lower, "ok")``) when values
+    of other types should fail to match instead of raising.
+
+    Args:
+        fn: Callable applied to the actual argument.
+        expected: Value or :class:`Matcher` compared against ``fn(value)`` with ``==``.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, StartsWith, Transform
+        >>> Transform(str.lower, "hello") == "HELLO"
+        True
+        >>> Transform(str.strip, StartsWith("tok_")) == "  tok_123  "
+        True
+        >>> class Service:
+        ...     def fetch(self, key: str) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> _ = mock.expect("fetch", Transform(str.lower, "hello")).returns("ok")
+        >>> mock.fetch("HELLO")
+        'ok'
+    """
+
+    def __init__(self, fn: TransformFn, expected: object, /) -> None:
+        self._fn = fn
+        self._expected = expected
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `fn(value)` matches `expected`."""
+        return bool(self._expected == self._fn(value))
+
+    def __repr__(self) -> str:
+        return f"Transform({self._fn!r}, {self._expected!r})"
+
+
+class Map:
+    """Composable transformation pipeline that builds a :class:`Transform` matcher.
+
+    Chain steps with :meth:`then` or ``>>``, then finish with :meth:`matches` to
+    produce a :class:`Transform` matcher. ``Map`` itself is a callable pipeline,
+    not a :class:`Matcher`.
+
+    Args:
+        fn: Initial transformation callable.
+        *fns: Optional additional transformation callables applied in order.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, Equals, GreaterThan, Map
+        >>> m = Map(str.strip).then(str.lower).matches(Equals("ok"))
+        >>> m == "  OK  "
+        True
+        >>> (Map(str.strip) >> len).matches(GreaterThan(3)) == "  abcd  "
+        True
+        >>> class Service:
+        ...     def fetch(self, key: str) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> _ = mock.expect(
+        ...     "fetch", Map(str.strip).then(str.lower).matches("ok")
+        ... ).returns("done")
+        >>> mock.fetch("  OK  ")
+        'done'
+    """
+
+    def __init__(self, fn: TransformFn, /, *fns: TransformFn) -> None:
+        self._fns: tuple[TransformFn, ...] = (fn, *fns)
+
+    def then(self, fn: TransformFn, /) -> Map:
+        """Return a new :class:`Map` with `fn` appended to the pipeline."""
+        return Map(self._fns[0], *self._fns[1:], fn)
+
+    def __rshift__(self, fn: TransformFn) -> Map:
+        """Return a new :class:`Map` with `fn` appended (``pipeline >> fn``)."""
+        return self.then(fn)
+
+    def matches(self, expected: object, /) -> Transform:
+        """Return a :class:`Transform` matching the pipeline output against `expected`."""
+        return Transform(self, expected)
+
+    def __call__(self, value: object, /) -> object:
+        """Apply all transformation steps to `value` in order."""
+        result = value
+        for fn in self._fns:
+            result = fn(result)
+
+        return result
+
+    def __repr__(self) -> str:
+        return f"Map({' >> '.join(map(repr, self._fns))})"
+
+
 TRUTHY = MatchedBy(bool)
 """Matches a truthy value.
 
@@ -996,6 +1140,85 @@ class AnyItems(Matcher):
         return f"AnyItems({self._expected!r})"
 
 
+class OneItem(Matcher):
+    """Matches a collection where exactly one item matches `expected`.
+
+    A value that is not a :class:`collections.abc.Collection` does not match.
+
+    Args:
+        expected: Value or :class:`Matcher` that exactly one item must match.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, GreaterThan, OneItem
+        >>> [-1, 0, 5] == OneItem(GreaterThan(0))
+        True
+        >>> [-1, 2, 5] == OneItem(GreaterThan(0))
+        False
+        >>> [-1, 0] == OneItem(GreaterThan(0))
+        False
+        >>> class Service:
+        ...     def process(self, ids: list[int]) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("process", OneItem(GreaterThan(0))).returns("ok")
+        Expectation(process(OneItem(GreaterThan(0))))
+        >>> mock.process([-1, 2])
+        'ok'
+    """
+
+    def __init__(self, expected: object, /) -> None:
+        self._expected = expected
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` is a collection with exactly one matching item."""
+        if not isinstance(value, Collection):
+            return False
+
+        value = cast("Collection[object]", value)
+        it = (self._expected == item for item in value)
+        return any(it) and not any(it)
+
+    def __repr__(self) -> str:
+        return f"OneItem({self._expected!r})"
+
+
+class NoItems(Matcher):
+    """Matches a collection where no item matches `expected`.
+
+    A value that is not a :class:`collections.abc.Collection` does not match.
+
+    Args:
+        expected: Value or :class:`Matcher` that no item may match.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, GreaterThan, NoItems
+        >>> [-2, -1, 0] == NoItems(GreaterThan(0))
+        True
+        >>> [-1, 2] == NoItems(GreaterThan(0))
+        False
+        >>> class Service:
+        ...     def process(self, ids: list[int]) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("process", NoItems(GreaterThan(0))).returns("ok")
+        Expectation(process(NoItems(GreaterThan(0))))
+        >>> mock.process([-1, 0])
+        'ok'
+    """
+
+    def __init__(self, expected: object, /) -> None:
+        self._expected = expected
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` is a collection with no matching items."""
+        if not isinstance(value, Collection):
+            return False
+
+        value = cast("Collection[object]", value)
+        return not any(self._expected == item for item in value)
+
+    def __repr__(self) -> str:
+        return f"NoItems({self._expected!r})"
+
+
 class CollectionOf(Matcher):
     """Matches a sequence, set, or mapping of the same kind as `expected`.
 
@@ -1196,6 +1419,70 @@ class SequenceOf(Matcher):
         return f"SequenceOf({self._expected!r})"
 
 
+class PartialSequence(Matcher):
+    """Matches a sequence that contains the items of `expected` in order.
+
+    A set or mapping does not match. By default (`contiguous=False`), extra
+    items may appear before, between, or after the expected items. When
+    `contiguous=True`, the expected items must appear consecutively as a slice.
+
+    Args:
+        expected: Sequence of values or :class:`Matcher`s that must appear in
+            order.
+        contiguous: When True, require `expected` to match a contiguous slice.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, GreaterThan, PartialSequence
+        >>> [1, 2, 3, 4] == PartialSequence([1, 3])
+        True
+        >>> [1, 2, 3, 4] == PartialSequence([3, 1])
+        False
+        >>> [1, 2, 3, 4] == PartialSequence([2, 3], contiguous=True)
+        True
+        >>> [1, 2, 3, 4] == PartialSequence([1, 3], contiguous=True)
+        False
+        >>> class Service:
+        ...     def log(self, steps: list[str]) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("log", PartialSequence(["start", "done"])).returns("ok")
+        Expectation(log(PartialSequence(['start', 'done'], contiguous=False)))
+        >>> mock.log(["start", "work", "done"])
+        'ok'
+    """
+
+    def __init__(
+        self, expected: Sequence[object], /, *, contiguous: bool = False
+    ) -> None:
+        self._expected = expected
+        self._contiguous = contiguous
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` is a sequence containing `expected` in order."""
+        if not isinstance(value, Sequence):
+            return False
+
+        value = cast("Sequence[object]", value)
+        expected = self._expected
+        if not expected:
+            return True
+
+        if len(value) < len(expected):
+            return False
+
+        if self._contiguous:
+            width = len(expected)
+            return any(
+                all(expected[j] == value[i + j] for j in range(width))
+                for i in range(len(value) - width + 1)
+            )
+
+        it = iter(value)
+        return all(any(exp == act for act in it) for exp in expected)
+
+    def __repr__(self) -> str:
+        return f"PartialSequence({self._expected!r}, contiguous={self._contiguous})"
+
+
 class SetOf(Matcher):
     """Matches a set with the same elements.
 
@@ -1232,6 +1519,94 @@ class SetOf(Matcher):
 
     def __repr__(self) -> str:
         return f"SetOf({self._expected!r})"
+
+
+class PartialSet(Matcher):
+    """Matches a set that contains every expected item.
+
+    Extra items in the matched set are ignored. A sequence or mapping does not
+    match.
+
+    Args:
+        expected: Items (values or :class:`Matcher`s) that must be present in
+            the matched set.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, PartialSet
+        >>> {1, 2, 3} == PartialSet({1, 2})
+        True
+        >>> {1} == PartialSet({1, 2})
+        False
+        >>> [1, 2, 3] == PartialSet({1, 2})
+        False
+        >>> class Service:
+        ...     def save(self, tags: set[str]) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> _ = mock.expect("save", PartialSet({"a", "b"})).returns("ok")
+        >>> mock.save({"a", "b", "c"})
+        'ok'
+    """
+
+    def __init__(self, expected: Collection[object], /) -> None:
+        self._expected = expected
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` is a set containing every expected item."""
+        if not isinstance(value, Set):
+            return False
+
+        value = cast("Set[object]", value)
+        return all(
+            any(item == actual for actual in value)
+            if isinstance(item, Matcher)
+            else item in value
+            for item in self._expected
+        )
+
+    def __repr__(self) -> str:
+        return f"PartialSet({self._expected!r})"
+
+
+class SubsetOf(Matcher):
+    """Matches a set whose every element is allowed by `expected`.
+
+    A sequence or mapping does not match. An empty set always matches.
+
+    Args:
+        expected: Allowed elements (values or :class:`Matcher`s).
+
+    Examples:
+        >>> from dmock import DeclarativeMock, SubsetOf
+        >>> {1, 2} == SubsetOf({1, 2, 3})
+        True
+        >>> {1, 4} == SubsetOf({1, 2, 3})
+        False
+        >>> [1, 2] == SubsetOf({1, 2, 3})
+        False
+        >>> class Service:
+        ...     def grant(self, perms: set[str]) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> _ = mock.expect("grant", SubsetOf({"read", "write"})).returns("ok")
+        >>> mock.grant({"read"})
+        'ok'
+    """
+
+    def __init__(self, expected: Collection[object], /) -> None:
+        self._expected = expected
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` is a set whose every item is in `expected`."""
+        if not isinstance(value, Set):
+            return False
+
+        value = cast("Set[object]", value)
+        if not any(isinstance(item, Matcher) for item in self._expected):
+            return all(item in self._expected for item in value)
+
+        return all(any(allowed == item for allowed in self._expected) for item in value)
+
+    def __repr__(self) -> str:
+        return f"SubsetOf({self._expected!r})"
 
 
 class MappingOf(Matcher):
@@ -2350,8 +2725,57 @@ class IsDataclass(Matcher):
         return f"IsDataclass(instance={self._instance})"
 
 
+class IsException(Matcher):
+    r"""Matches an exception instance of any `exc_types`, optionally matching its message.
+
+    Args:
+        *exc_types: Exception classes accepted by ``isinstance``. When omitted,
+            defaults to :class:`BaseException`.
+        match: Optional regex pattern matched against ``str(value)`` using
+            ``re.search``.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, IsException
+        >>> ValueError("bad id") == IsException(ValueError, match=r"bad \w+")
+        True
+        >>> TimeoutError("t") == IsException(TimeoutError, ConnectionError)
+        True
+        >>> KeyError("bad id") == IsException(ValueError)
+        False
+        >>> class Tracker:
+        ...     def capture(self, exc: BaseException) -> str: ...
+        >>> mock = DeclarativeMock(Tracker)
+        >>> mock.expect("capture", IsException(ValueError, match="bad")).returns("ok")
+        Expectation(capture(IsException(ValueError, match='bad')))
+        >>> mock.capture(ValueError("bad input"))
+        'ok'
+    """
+
+    def __init__(
+        self,
+        *exc_types: type[BaseException],
+        match: str | re.Pattern[str] | None = None,
+    ) -> None:
+        self._exc_types: tuple[type[BaseException], ...] = exc_types or (BaseException,)
+        self._match = match
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `value` is an instance of `exc_types` matching `match`."""
+        if not isinstance(value, self._exc_types):
+            return False
+
+        if self._match is None:
+            return True
+
+        return bool(re.search(self._match, str(value)))
+
+    def __repr__(self) -> str:
+        types = ", ".join(t.__name__ for t in self._exc_types)
+        return f"IsException({types}, match={self._match!r})"
+
+
 class Args(Matcher):
-    """Shared constructor for :class:`And` and :class:`Or`.
+    """Shared constructor for :class:`And`, :class:`Or`, :class:`Either`, and :class:`Neither`.
 
     Each argument may be a matcher or a plain object. Plain objects are
     compared with ``==``, so ``Or(1, 2)`` matches ``1``, including the
@@ -2410,7 +2834,7 @@ class Or(Args):
     in :class:`Equals`.
 
     Args:
-        *args: Values or matchers of which one must match. Plain objects are
+        *args: Values or matchers of which at least one must match. Plain objects are
             compared with ``==``.
 
     Examples:
@@ -2428,3 +2852,123 @@ class Or(Args):
     def matches(self, value: object, /) -> bool:
         """Return whether any argument matches `value`."""
         return bool(any(a == value for a in self._args))
+
+
+class Either(Args):
+    """Matches when exactly one argument matches the value.
+
+    ``left ^ right`` builds an :class:`Either`. A non-matcher operand is wrapped
+    in :class:`Equals`.
+
+    Args:
+        *args: Values or matchers of which exactly one must match. Plain objects
+            are compared with ``==``.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, Either, Contains, StartsWith
+        >>> exp = Either(StartsWith("a"), Contains("b"))
+        >>> exp == "ac"
+        True
+        >>> exp == "bc"
+        True
+        >>> exp == "ab"
+        False
+        >>> exp == "cd"
+        False
+        >>> class Service:
+        ...     def fetch(self, key: str) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("fetch", exp).returns("ok")
+        Expectation(fetch(Either(StartsWith('a'), Contains('b'))))
+        >>> mock.fetch("a")
+        'ok'
+    """
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether exactly one argument matches `value`."""
+        it = (a == value for a in self._args)
+        return bool(any(it) and not any(it))
+
+
+class Neither(Args):
+    """Matches when no argument matches the value.
+
+    Equivalent to ``~Or(*args)`` (negating an :class:`Or` matcher).
+
+    Args:
+        *args: Values or matchers of which none must match. Plain objects are
+            compared with ``==``.
+
+    Examples:
+        >>> from dmock import DeclarativeMock, Contains, Neither, StartsWith
+        >>> exp = Neither(StartsWith("a"), Contains("b"))
+        >>> exp == "ac"
+        False
+        >>> exp == "bc"
+        False
+        >>> exp == "ab"
+        False
+        >>> exp == "cd"
+        True
+        >>> class Service:
+        ...     def fetch(self, key: str) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> mock.expect("fetch", exp).returns("ok")
+        Expectation(fetch(Neither(StartsWith('a'), Contains('b'))))
+        >>> mock.fetch("c")
+        'ok'
+    """
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether no argument matches `value`."""
+        return bool(not any(a == value for a in self._args))
+
+
+class When(Matcher):
+    """Guarded matcher: matches when `condition` matches and then `expected` matches.
+
+    Short-circuits when `condition` does not match, so `expected` is not
+    evaluated. Useful inside :class:`Or` or with :class:`Transform` to guard
+    type-specific checks.
+
+    Args:
+        condition: Guard value or :class:`Matcher` checked first.
+        expected: Value or :class:`Matcher` checked only if `condition` matches.
+
+    Examples:
+        >>> from dmock import (
+        ...     DeclarativeMock,
+        ...     GreaterThan,
+        ...     InstanceOf,
+        ...     Or,
+        ...     Transform,
+        ...     When,
+        ... )
+        >>> matcher = Or(
+        ...     When(InstanceOf(str), Transform(str.lower, "ok")),
+        ...     When(InstanceOf(int), GreaterThan(0)),
+        ... )
+        >>> matcher == "OK"
+        True
+        >>> matcher == 5
+        True
+        >>> matcher == -1
+        False
+        >>> class Service:
+        ...     def handle(self, value: str | int) -> str: ...
+        >>> mock = DeclarativeMock(Service)
+        >>> _ = mock.expect("handle", matcher).returns("accepted")
+        >>> mock.handle("OK")
+        'accepted'
+    """
+
+    def __init__(self, condition: object, expected: object, /) -> None:
+        self._condition = condition
+        self._expected = expected
+
+    def matches(self, value: object, /) -> bool:
+        """Return whether `condition` and `expected` both match `value`."""
+        return bool(self._condition == value) and bool(self._expected == value)
+
+    def __repr__(self) -> str:
+        return f"When({self._condition!r}, {self._expected!r})"

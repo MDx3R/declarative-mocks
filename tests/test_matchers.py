@@ -7,7 +7,7 @@ from collections import UserDict, UserString
 from dataclasses import dataclass, make_dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType, SimpleNamespace
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 from uuid import UUID
 
 import pytest
@@ -33,6 +33,7 @@ from dmock import (
     CollectionOf,
     Contains,
     DeclarativeMock,
+    Either,
     Empty,
     EndsWith,
     Equals,
@@ -45,6 +46,7 @@ from dmock import (
     InstanceOf,
     Is,
     IsDataclass,
+    IsException,
     IsIsoDatetime,
     IsJson,
     IsNow,
@@ -52,18 +54,24 @@ from dmock import (
     JsonOf,
     LessEquals,
     LessThan,
+    Map,
     MappingOf,
     MatchedBy,
     Matcher,
     Maybe,
     Namespace,
+    Neither,
     Never,
+    NoItems,
     Not,
     Nothing,
+    OneItem,
     Or,
     PartialJson,
     PartialMapping,
     PartialNamespace,
+    PartialSequence,
+    PartialSet,
     Range,
     Regex,
     RegexFullmatch,
@@ -72,6 +80,9 @@ from dmock import (
     SequenceOf,
     SetOf,
     StartsWith,
+    SubsetOf,
+    Transform,
+    When,
 )
 from dmock._matchers import (
     _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
@@ -260,6 +271,120 @@ class TestMatchedBy:
 
     def test_satisfies_matcher_protocol(self) -> None:
         assert isinstance(MatchedBy(lambda x: True), Matcher)
+
+
+class TestTransform:
+    def test_matches_plain_expected_value(self) -> None:
+        matcher = Transform(str.lower, "hello")
+        assert matcher.matches("HELLO") is True
+        assert matcher.matches("world") is False
+
+    def test_matches_inner_matcher(self) -> None:
+        matcher = Transform(str.strip, StartsWith("tok_"))
+        assert matcher.matches("  tok_123  ") is True
+        assert matcher.matches("  bad_123  ") is False
+
+    def test_composes_with_capture(self) -> None:
+        cap = Capture(StartsWith("tok_"))
+        matcher = Transform(str.strip, cap)
+
+        assert matcher.matches("  tok_abc  ") is True
+        assert cap.value == "tok_abc"
+
+    def test_equality_is_reflected(self) -> None:
+        matcher = Transform(str.lower, "hello")
+        assert matcher == "HELLO"
+        assert "HELLO" == matcher  # noqa: SIM300
+        assert matcher != "WORLD"
+
+    def test_propagates_exceptions_from_fn(self) -> None:
+        with pytest.raises(TypeError):
+            Transform(str.lower, "hello").matches(123)
+
+    def test_can_be_guarded_with_instance_of(self) -> None:
+        guarded = InstanceOf(str) & Transform(str.lower, "hello")
+        assert guarded.matches("HELLO") is True
+        assert guarded.matches(123) is False
+
+    def test_repr(self) -> None:
+        assert repr(Transform(len, GreaterThan(2))) == (
+            f"Transform({len!r}, GreaterThan(2))"
+        )
+
+    def test_satisfies_matcher_protocol(self) -> None:
+        assert isinstance(Transform(str.lower, "a"), Matcher)
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Service:
+            def fetch(self, key: str) -> str:
+                return ""
+
+        mock = DeclarativeMock(Service)
+        mock.expect(Service.fetch, Transform(str.lower, "hello")).returns("ok").once()
+
+        assert mock.fetch("HELLO") == "ok"
+        mock.verify()
+
+
+class TestMap:
+    def test_chains_steps_with_then(self) -> None:
+        matcher = Map(str.strip).then(str.lower).matches(Equals("ok"))
+        assert isinstance(matcher, Transform)
+        assert matcher.matches("  OK  ") is True
+        assert matcher.matches("  no  ") is False
+
+    def test_chains_steps_with_rshift_operator(self) -> None:
+        matcher = (Map(str.strip) >> len).matches(GreaterThan(3))
+        assert matcher.matches("  abcd  ") is True
+        assert matcher.matches("  ab  ") is False
+
+    def test_accepts_multiple_initial_steps(self) -> None:
+        matcher = Map(str.strip, str.lower).matches("ok")
+        assert matcher.matches("  OK  ") is True
+        assert matcher.matches("  no  ") is False
+
+    def test_is_immutable_when_branching(self) -> None:
+        base = Map(str.strip)
+        lowered = base.then(str.lower).matches("ok")
+        uppered = (base >> str.upper).matches("OK")
+
+        assert lowered.matches("  OK  ") is True
+        assert uppered.matches("  ok  ") is True
+        assert base("  Ok  ") == "Ok"
+
+    def test_is_callable_and_works_inside_transform(self) -> None:
+        pipeline = Map(str.strip) >> str.lower
+        assert pipeline("  OK  ") == "ok"
+        assert Transform(pipeline, "ok").matches("  OK  ") is True
+
+    def test_is_not_a_matcher_until_matches_is_called(self) -> None:
+        pipeline = Map(str.strip)
+        assert isinstance(pipeline, Matcher) is False
+        assert isinstance(pipeline.matches("ok"), Matcher) is True
+
+    def test_propagates_exceptions_from_steps(self) -> None:
+        with pytest.raises(TypeError):
+            Map(str.strip).then(str.lower).matches("ok").matches(123)
+
+    def test_repr(self) -> None:
+        pipeline = Map(str.strip) >> str.lower
+        assert repr(pipeline) == f"Map({str.strip!r} >> {str.lower!r})"
+        assert repr(pipeline.matches("ok")) == (
+            f"Transform(Map({str.strip!r} >> {str.lower!r}), 'ok')"
+        )
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Service:
+            def fetch(self, key: str) -> str:
+                return ""
+
+        mock = DeclarativeMock(Service)
+        mock.expect(
+            Service.fetch, Map(str.strip).then(str.lower).matches("ok")
+        ).returns("done").once()
+
+        assert mock.fetch("  OK  ") == "done"
+        mock.verify()
 
 
 class TestSentinels:
@@ -660,6 +785,112 @@ class TestAnyItems:
         assert repr(AnyItems(GreaterThan(0))) == "AnyItems(GreaterThan(0))"
 
 
+class TestOneItem:
+    @pytest.mark.parametrize(
+        ("expected", "value"),
+        [
+            pytest.param(GreaterThan(0), [-1, 0, 2], id="list-matcher"),
+            pytest.param(GreaterThan(0), (-1, 2), id="tuple-matcher"),
+            pytest.param(GreaterThan(0), {-1, 2}, id="set-matcher"),
+            pytest.param(1, [0, 1, 2], id="plain-value"),
+            pytest.param(
+                PartialMapping({"active": True}),
+                [{"active": False, "id": 1}, {"active": True, "id": 2}],
+                id="nested-partial-mapping",
+            ),
+        ],
+    )
+    def test_matches_collections_with_exactly_one_matching_item(
+        self, expected: object, value: object
+    ) -> None:
+        assert OneItem(expected).matches(value) is True
+
+    @pytest.mark.parametrize(
+        ("expected", "value"),
+        [
+            pytest.param(GreaterThan(0), [-2, -1, 0], id="no-match"),
+            pytest.param(GreaterThan(0), [1, 2], id="two-matches"),
+            pytest.param(GreaterThan(0), [1, 2, 3], id="three-matches"),
+            pytest.param(GreaterThan(0), [], id="empty-collection"),
+            pytest.param(1, [1, 1], id="plain-duplicate-match"),
+            pytest.param(1, [2, 3], id="plain-mismatch"),
+            pytest.param(GreaterThan(0), (x for x in [-1, 2]), id="generator"),
+            pytest.param(GreaterThan(0), 123, id="int"),
+            pytest.param(GreaterThan(0), None, id="none"),
+        ],
+    )
+    def test_rejects_wrong_count_and_non_collections(
+        self, expected: object, value: object
+    ) -> None:
+        assert OneItem(expected).matches(value) is False
+
+    def test_repr(self) -> None:
+        assert repr(OneItem(GreaterThan(0))) == "OneItem(GreaterThan(0))"
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Service:
+            def process(self, ids: list[int]) -> str:
+                return ""
+
+        mock = DeclarativeMock(Service)
+        mock.expect(Service.process, OneItem(GreaterThan(0))).returns("ok").once()
+
+        assert mock.process([-1, 0, 5]) == "ok"
+        mock.verify()
+
+
+class TestNoItems:
+    @pytest.mark.parametrize(
+        ("expected", "value"),
+        [
+            pytest.param(GreaterThan(0), [-2, -1, 0], id="list-matcher"),
+            pytest.param(GreaterThan(0), (-1, 0), id="tuple-matcher"),
+            pytest.param(GreaterThan(0), {-1, 0}, id="set-matcher"),
+            pytest.param(GreaterThan(0), [], id="empty-collection"),
+            pytest.param(1, [2, 3], id="plain-value"),
+            pytest.param(
+                PartialMapping({"active": True}),
+                [{"active": False, "id": 1}, {"active": False, "id": 2}],
+                id="nested-partial-mapping",
+            ),
+        ],
+    )
+    def test_matches_collections_with_no_matching_items(
+        self, expected: object, value: object
+    ) -> None:
+        assert NoItems(expected).matches(value) is True
+
+    @pytest.mark.parametrize(
+        ("expected", "value"),
+        [
+            pytest.param(GreaterThan(0), [-1, 2], id="one-match"),
+            pytest.param(GreaterThan(0), [1, 2], id="all-match"),
+            pytest.param(1, [0, 1, 2], id="plain-match"),
+            pytest.param(GreaterThan(0), (x for x in [-1, 0]), id="generator"),
+            pytest.param(GreaterThan(0), 123, id="int"),
+            pytest.param(GreaterThan(0), None, id="none"),
+        ],
+    )
+    def test_rejects_matching_items_and_non_collections(
+        self, expected: object, value: object
+    ) -> None:
+        assert NoItems(expected).matches(value) is False
+
+    def test_repr(self) -> None:
+        assert repr(NoItems(GreaterThan(0))) == "NoItems(GreaterThan(0))"
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Service:
+            def process(self, ids: list[int]) -> str:
+                return ""
+
+        mock = DeclarativeMock(Service)
+        mock.expect(Service.process, NoItems(GreaterThan(0))).returns("ok").once()
+
+        assert mock.process([-2, -1, 0]) == "ok"
+        mock.verify()
+
+
 class TestCollectionOf:
     @pytest.mark.parametrize(
         ("value", "expected", "matched"),
@@ -789,6 +1020,93 @@ class TestSequenceOf:
         assert isinstance(SequenceOf([]), Matcher)
 
 
+class TestPartialSequence:
+    @pytest.mark.parametrize(
+        ("value", "expected", "matched"),
+        [
+            pytest.param([1, 2, 3, 4], [1, 3], True, id="subsequence-with-gaps"),
+            pytest.param((1, 2, 3, 4), [2, 3], True, id="tuple-contiguous"),
+            pytest.param([1, 2, 3, 4], [3, 1], False, id="wrong-order"),
+            pytest.param([1, 2, 3], [1, 1], False, id="duplicate-needed"),
+            pytest.param([1, 2, 1], [1, 1], True, id="duplicate-present"),
+            pytest.param([1, 2], [1, 2, 3], False, id="too-short"),
+            pytest.param([1, 2], [], True, id="empty-expected"),
+            pytest.param([], [], True, id="both-empty"),
+            pytest.param("abcd", ["a", "c"], True, id="str-sequence"),
+            pytest.param({1, 2, 3}, [1, 2], False, id="set-rejected"),
+            pytest.param({1: "a", 2: "b"}, [1, 2], False, id="dict-rejected"),
+            pytest.param(123, [1], False, id="int-rejected"),
+        ],
+    )
+    def test_matches_non_contiguous_by_default(
+        self,
+        value: object,
+        expected: Sequence[object],
+        matched: bool,
+    ) -> None:
+        assert PartialSequence(expected).matches(value) is matched
+
+    @pytest.mark.parametrize(
+        ("value", "expected", "matched"),
+        [
+            pytest.param([1, 2, 3, 4], [2, 3], True, id="middle-slice"),
+            pytest.param([1, 2, 3, 4], [1, 2], True, id="prefix-slice"),
+            pytest.param([1, 2, 3, 4], [3, 4], True, id="suffix-slice"),
+            pytest.param([1, 2, 3, 4], [1, 3], False, id="gap-rejected"),
+            pytest.param([1, 2, 3, 4], [3, 2], False, id="wrong-order"),
+            pytest.param([1, 2], [1, 2, 3], False, id="too-short"),
+            pytest.param([1, 2], [], True, id="empty-expected"),
+            pytest.param({1, 2, 3}, [1, 2], False, id="set-rejected"),
+        ],
+    )
+    def test_matches_contiguous_slice(
+        self,
+        value: object,
+        expected: Sequence[object],
+        matched: bool,
+    ) -> None:
+        assert PartialSequence(expected, contiguous=True).matches(value) is matched
+
+    def test_matches_nested_matchers(self) -> None:
+        assert PartialSequence([StartsWith("a"), GreaterThan(5)]).matches(
+            ["xx", "ab", 1, 10]
+        )
+        assert (
+            PartialSequence([StartsWith("a"), GreaterThan(5)], contiguous=True).matches(
+                ["xx", "ab", 1, 10]
+            )
+            is False
+        )
+        assert PartialSequence(
+            [StartsWith("a"), GreaterThan(5)], contiguous=True
+        ).matches(["xx", "ab", 10])
+
+    def test_repr(self) -> None:
+        assert (
+            repr(PartialSequence([1, 2])) == "PartialSequence([1, 2], contiguous=False)"
+        )
+        assert (
+            repr(PartialSequence([1, 2], contiguous=True))
+            == "PartialSequence([1, 2], contiguous=True)"
+        )
+
+    def test_satisfies_matcher_protocol(self) -> None:
+        assert isinstance(PartialSequence([]), Matcher)
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Service:
+            def log(self, steps: list[str]) -> str:
+                return ""
+
+        mock = DeclarativeMock(Service)
+        mock.expect(Service.log, PartialSequence(["start", "done"])).returns(
+            "ok"
+        ).once()
+
+        assert mock.log(["start", "work", "done"]) == "ok"
+        mock.verify()
+
+
 class TestSetOf:
     @pytest.mark.parametrize(
         ("value", "expected", "matched"),
@@ -814,6 +1132,128 @@ class TestSetOf:
 
     def test_satisfies_matcher_protocol(self) -> None:
         assert isinstance(SetOf({1}), Matcher)
+
+
+class TestPartialSet:
+    @pytest.mark.parametrize(
+        ("value", "expected", "matched"),
+        [
+            pytest.param({1, 2, 3}, {1, 2}, True, id="superset"),
+            pytest.param({1, 2}, {1, 2}, True, id="equal-set"),
+            pytest.param(frozenset[int]({1, 2, 3}), {1, 2}, True, id="frozenset"),
+            pytest.param({1, 2}, set[Any](), True, id="empty-expected"),
+            pytest.param({1}, {1, 2}, False, id="missing-item"),
+            pytest.param([1, 2, 3], {1, 2}, False, id="list-rejected"),
+            pytest.param({1: "a", 2: "b"}, {1, 2}, False, id="dict-rejected"),
+            pytest.param(123, {1}, False, id="int-rejected"),
+        ],
+    )
+    def test_matches_plain_values(
+        self,
+        value: object,
+        expected: Collection[object],
+        matched: bool,
+    ) -> None:
+        assert PartialSet(expected).matches(value) is matched
+
+    @pytest.mark.parametrize(
+        ("value", "expected", "matched"),
+        [
+            pytest.param(
+                {"ab", "bc", "cd"},
+                [StartsWith("a"), StartsWith("b")],
+                True,
+                id="matcher-items",
+            ),
+            pytest.param(
+                {"ab"},
+                [StartsWith("a"), EndsWith("b")],
+                True,
+                id="single-item-can-satisfy-multiple-matchers",
+            ),
+            pytest.param(
+                {"ab", "cd"},
+                [StartsWith("a"), "cd"],
+                True,
+                id="mixed-matcher-and-plain-item",
+            ),
+            pytest.param(
+                {"cd", "ef"},
+                [StartsWith("a")],
+                False,
+                id="no-matching-item",
+            ),
+        ],
+    )
+    def test_matches_with_nested_matchers(
+        self,
+        value: object,
+        expected: Collection[object],
+        matched: bool,
+    ) -> None:
+        assert PartialSet(expected).matches(value) is matched
+
+    def test_repr(self) -> None:
+        assert repr(PartialSet({1, 2})) == "PartialSet({1, 2})"
+
+    def test_satisfies_matcher_protocol(self) -> None:
+        assert isinstance(PartialSet({1}), Matcher)
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Service:
+            def save(self, tags: set[str]) -> str:
+                return ""
+
+        mock = DeclarativeMock(Service)
+        mock.expect(Service.save, PartialSet({"a", "b"})).returns("ok").once()
+
+        assert mock.save({"a", "b", "c"}) == "ok"
+        mock.verify()
+
+
+class TestSubsetOf:
+    @pytest.mark.parametrize(
+        ("value", "expected", "matched"),
+        [
+            pytest.param({1, 2}, {1, 2, 3}, True, id="strict-subset"),
+            pytest.param({1, 2}, {1, 2}, True, id="equal-set"),
+            pytest.param(set[Any](), {1, 2}, True, id="empty-set"),
+            pytest.param(frozenset[int]({1, 2}), {1, 2, 3}, True, id="frozenset"),
+            pytest.param({1, 4}, {1, 2, 3}, False, id="unexpected-item"),
+            pytest.param([1, 2], {1, 2, 3}, False, id="list-rejected"),
+            pytest.param({1: "a"}, {1, 2}, False, id="dict-rejected"),
+            pytest.param(123, {1, 2}, False, id="int-rejected"),
+        ],
+    )
+    def test_matches_plain_values(
+        self,
+        value: object,
+        expected: Collection[object],
+        matched: bool,
+    ) -> None:
+        assert SubsetOf(expected).matches(value) is matched
+
+    def test_matches_with_nested_matchers(self) -> None:
+        matcher = SubsetOf([StartsWith("a"), "ok"])
+        assert matcher.matches({"a1", "a2", "ok"}) is True
+        assert matcher.matches({"a1", "bad"}) is False
+
+    def test_repr(self) -> None:
+        assert repr(SubsetOf({1, 2})) == "SubsetOf({1, 2})"
+
+    def test_satisfies_matcher_protocol(self) -> None:
+        assert isinstance(SubsetOf({1}), Matcher)
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Service:
+            def grant(self, perms: set[str]) -> str:
+                return ""
+
+        mock = DeclarativeMock(Service)
+        mock.expect(Service.grant, SubsetOf({"read", "write"})).returns("ok").once()
+
+        assert mock.grant({"read"}) == "ok"
+        mock.verify()
 
 
 class TestMappingOf:
@@ -2010,6 +2450,62 @@ class TestIsDataclass:
         assert isinstance(IsDataclass(), Matcher)
 
 
+class TestIsException:
+    def test_default_matches_any_base_exception(self) -> None:
+        assert IsException().matches(ValueError("boom")) is True
+        assert IsException().matches(KeyboardInterrupt()) is True
+        assert IsException().matches(ValueError) is False
+        assert IsException().matches("boom") is False
+
+    def test_matches_type_and_subclasses(self) -> None:
+        assert IsException(LookupError).matches(KeyError("k")) is True
+        assert IsException(ValueError).matches(KeyError("k")) is False
+
+    def test_matches_multiple_types(self) -> None:
+        matcher = IsException(TimeoutError, ConnectionError)
+        assert matcher.matches(TimeoutError("t")) is True
+        assert matcher.matches(ConnectionError("c")) is True
+        assert matcher.matches(ValueError("v")) is False
+
+    def test_matches_regex_string_and_compiled_pattern(self) -> None:
+        assert IsException(ValueError, match=r"id=\d+").matches(
+            ValueError("invalid id=42!")
+        )
+        assert (
+            IsException(ValueError, match=r"id=\d+").matches(ValueError("invalid id"))
+            is False
+        )
+        pattern = re.compile("BAD", re.IGNORECASE)
+        assert IsException(ValueError, match=pattern).matches(ValueError("bad input"))
+
+    def test_repr(self) -> None:
+        assert repr(IsException()) == "IsException(BaseException, match=None)"
+        assert (
+            repr(IsException(ValueError, match="bad"))
+            == "IsException(ValueError, match='bad')"
+        )
+        assert (
+            repr(IsException(TimeoutError, ConnectionError))
+            == "IsException(TimeoutError, ConnectionError, match=None)"
+        )
+
+    def test_satisfies_matcher_protocol(self) -> None:
+        assert isinstance(IsException(), Matcher)
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Tracker:
+            def capture(self, exc: BaseException) -> str:
+                return ""
+
+        mock = DeclarativeMock(Tracker)
+        mock.expect(Tracker.capture, IsException(ValueError, match=r"invalid")).returns(
+            "ok"
+        ).once()
+
+        assert mock.capture(ValueError("invalid payload")) == "ok"
+        mock.verify()
+
+
 class TestAnd:
     def test_matches_when_every_argument_matches(self) -> None:
         assert And(GreaterThan(0), LessThan(10)).matches(5) is True
@@ -2045,6 +2541,17 @@ class TestAnd:
 
     def test_repr(self) -> None:
         assert repr(And(1, "a")) == "And(1, 'a')"
+
+    def test_short_circuits_on_first_false(self) -> None:
+        called = False
+
+        def fail_if_called(value: object) -> bool:
+            nonlocal called
+            called = True
+            raise AssertionError("should not be evaluated")
+
+        assert And(Equals(1), MatchedBy(fail_if_called)).matches(2) is False
+        assert called is False
 
 
 class TestOr:
@@ -2082,6 +2589,217 @@ class TestOr:
 
     def test_repr(self) -> None:
         assert repr(Or(1, 2)) == "Or(1, 2)"
+
+    def test_short_circuits_on_first_true(self) -> None:
+        called = False
+
+        def fail_if_called(value: object) -> bool:
+            nonlocal called
+            called = True
+            raise AssertionError("should not be evaluated")
+
+        assert Or(Equals(1), MatchedBy(fail_if_called)).matches(1) is True
+        assert called is False
+
+
+class TestEither:
+    @pytest.mark.parametrize(
+        ("value", "matched"),
+        [
+            pytest.param("ac", True, id="only-first-matches"),
+            pytest.param("bc", True, id="only-second-matches"),
+            pytest.param("ab", False, id="both-match"),
+            pytest.param("cd", False, id="neither-matches"),
+        ],
+    )
+    def test_matches_when_exactly_one_argument_matches(
+        self, value: str, matched: bool
+    ) -> None:
+        matcher = Either(StartsWith("a"), Includes("b"))
+        assert matcher.matches(value) is matched
+
+    @pytest.mark.parametrize(
+        ("value", "matched"),
+        [
+            pytest.param("a", True, id="one-of-three-matches"),
+            pytest.param("ab", False, id="two-of-three-match"),
+            pytest.param("abc", False, id="all-three-match"),
+            pytest.param("xyz", False, id="none-of-three-match"),
+        ],
+    )
+    def test_three_arguments_require_exactly_one_match(
+        self, value: str, matched: bool
+    ) -> None:
+        matcher = Either(StartsWith("a"), Includes("b"), EndsWith("c"))
+        assert matcher.matches(value) is matched
+
+    def test_single_argument_matches_when_it_matches(self) -> None:
+        assert Either("a").matches("a") is True
+        assert Either("a").matches("b") is False
+
+    def test_equality_is_reflected(self) -> None:
+        assert Either(1, 2) == 1
+        assert 1 == Either(1, 2)  # noqa: SIM300
+        assert Either(1, 1) != 1
+        assert Either(1, 2) != 3
+
+    def test_operator_combines_matchers(self) -> None:
+        combined = StartsWith("a") ^ Includes("b")
+        assert repr(combined) == "Either(StartsWith('a'), Includes('b'))"
+        assert combined == "ac"
+        assert combined != "ab"
+
+    def test_operator_wraps_plain_value_on_the_right(self) -> None:
+        combined = Equals(1) ^ 2
+        assert repr(combined) == "Either(Equals(1), Equals(2))"
+        assert combined == 2
+        assert combined != 3
+
+    def test_operator_wraps_plain_value_on_the_left(self) -> None:
+        combined = 1 ^ Equals(2)
+        assert repr(combined) == "Either(Equals(1), Equals(2))"
+        assert combined == 1
+        assert combined != 3
+
+    def test_reflected_operator_defers_to_matcher_on_the_left(self) -> None:
+        assert Equals(1).__rxor__(Equals(2)) is NotImplemented
+
+    def test_empty_matches_nothing(self) -> None:
+        assert Either().matches(1) is False
+
+    def test_repr(self) -> None:
+        assert repr(Either(1, 2)) == "Either(1, 2)"
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Service:
+            def fetch(self, key: str) -> str:
+                return ""
+
+        mock = DeclarativeMock(Service)
+        mock.expect(Service.fetch, Either(StartsWith("a"), Includes("b"))).returns(
+            "ok"
+        ).once()
+
+        assert mock.fetch("ac") == "ok"
+        mock.verify()
+
+    def test_short_circuits_on_second_true(self) -> None:
+        called = False
+
+        def fail_if_called(value: object) -> bool:
+            nonlocal called
+            called = True
+            raise AssertionError("should not be evaluated")
+
+        assert (
+            Either(Equals(1), Equals(1), MatchedBy(fail_if_called)).matches(1) is False
+        )
+        assert called is False
+
+
+class TestNeither:
+    @pytest.mark.parametrize(
+        ("value", "matched"),
+        [
+            pytest.param("ac", False, id="first-matches"),
+            pytest.param("bc", False, id="second-matches"),
+            pytest.param("ab", False, id="both-match"),
+            pytest.param("cd", True, id="neither-matches"),
+        ],
+    )
+    def test_matches_when_no_argument_matches(self, value: str, matched: bool) -> None:
+        matcher = Neither(StartsWith("a"), Includes("b"))
+        assert matcher.matches(value) is matched
+
+    def test_single_argument_matches_when_it_does_not_match(self) -> None:
+        assert Neither("a").matches("b") is True
+        assert Neither("a").matches("a") is False
+
+    def test_equality_is_reflected(self) -> None:
+        assert Neither(1, 2) == 3
+        assert 3 == Neither(1, 2)  # noqa: SIM300
+        assert Neither(1, 2) != 1
+
+    def test_empty_matches_any_value(self) -> None:
+        assert Neither().matches(1) is True
+
+    def test_repr(self) -> None:
+        assert repr(Neither(1, 2)) == "Neither(1, 2)"
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Service:
+            def fetch(self, key: str) -> str:
+                return ""
+
+        mock = DeclarativeMock(Service)
+        mock.expect(Service.fetch, Neither(StartsWith("a"), Includes("b"))).returns(
+            "ok"
+        ).once()
+
+        assert mock.fetch("cd") == "ok"
+        mock.verify()
+
+    def test_short_circuits_on_first_true(self) -> None:
+        called = False
+
+        def fail_if_called(value: object) -> bool:
+            nonlocal called
+            called = True
+            raise AssertionError("should not be evaluated")
+
+        assert Neither(Equals(1), MatchedBy(fail_if_called)).matches(1) is False
+        assert called is False
+
+
+class TestWhen:
+    def test_matches_when_condition_and_expected_both_match(self) -> None:
+        matcher = When(InstanceOf(str), Transform(str.lower, "ok"))
+        assert matcher.matches("OK") is True
+        assert matcher.matches("no") is False
+
+    def test_short_circuits_when_condition_does_not_match(self) -> None:
+        called = False
+
+        def fail_if_called(value: object) -> bool:
+            nonlocal called
+            called = True
+            raise AssertionError("should not be evaluated")
+
+        matcher = When(InstanceOf(str), MatchedBy(fail_if_called))
+        assert matcher.matches(123) is False
+        assert called is False
+
+    def test_works_inside_or_for_typed_branches(self) -> None:
+        matcher = Or(
+            When(InstanceOf(str), Transform(str.lower, "ok")),
+            When(InstanceOf(int), GreaterThan(0)),
+        )
+        assert matcher == "OK"
+        assert matcher == 5
+        assert matcher != "no"
+        assert matcher != -1
+        assert matcher != None  # noqa: E711
+
+    def test_repr(self) -> None:
+        assert repr(When(InstanceOf(int), GreaterThan(0))) == (
+            "When(AnythingOfType(int, exact=False), GreaterThan(0))"
+        )
+
+    def test_works_with_declarative_mock(self) -> None:
+        class Service:
+            def handle(self, value: str | int) -> str:
+                return ""
+
+        matcher = Or(
+            When(InstanceOf(str), Transform(str.lower, "ok")),
+            When(InstanceOf(int), GreaterThan(0)),
+        )
+        mock = DeclarativeMock(Service)
+        mock.expect(Service.handle, matcher).returns("accepted").times(2)
+
+        assert mock.handle("OK") == "accepted"
+        assert mock.handle(7) == "accepted"
+        mock.verify()
 
 
 class TestArgs:
