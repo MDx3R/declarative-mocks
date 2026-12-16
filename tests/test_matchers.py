@@ -2454,6 +2454,17 @@ class TestAnd:
     def test_repr(self) -> None:
         assert repr(And(1, "a")) == "And(1, 'a')"
 
+    def test_short_circuits_on_first_false(self) -> None:
+        called = False
+
+        def fail_if_called(value: object) -> bool:
+            nonlocal called
+            called = True
+            raise AssertionError("should not be evaluated")
+
+        assert And(Equals(1), MatchedBy(fail_if_called)).matches(2) is False
+        assert called is False
+
 
 class TestOr:
     def test_matches_when_any_argument_matches(self) -> None:
@@ -2490,6 +2501,17 @@ class TestOr:
 
     def test_repr(self) -> None:
         assert repr(Or(1, 2)) == "Or(1, 2)"
+
+    def test_short_circuits_on_first_true(self) -> None:
+        called = False
+
+        def fail_if_called(value: object) -> bool:
+            nonlocal called
+            called = True
+            raise AssertionError("should not be evaluated")
+
+        assert Or(Equals(1), MatchedBy(fail_if_called)).matches(1) is True
+        assert called is False
 
 
 class TestEither:
@@ -2573,6 +2595,19 @@ class TestEither:
         assert mock.fetch("ac") == "ok"
         mock.verify()
 
+    def test_short_circuits_on_second_true(self) -> None:
+        called = False
+
+        def fail_if_called(value: object) -> bool:
+            nonlocal called
+            called = True
+            raise AssertionError("should not be evaluated")
+
+        assert (
+            Either(Equals(1), Equals(1), MatchedBy(fail_if_called)).matches(1) is False
+        )
+        assert called is False
+
 
 class TestNeither:
     @pytest.mark.parametrize(
@@ -2615,6 +2650,17 @@ class TestNeither:
 
         assert mock.fetch("cd") == "ok"
         mock.verify()
+
+    def test_short_circuits_on_first_true(self) -> None:
+        called = False
+
+        def fail_if_called(value: object) -> bool:
+            nonlocal called
+            called = True
+            raise AssertionError("should not be evaluated")
+
+        assert Neither(Equals(1), MatchedBy(fail_if_called)).matches(1) is False
+        assert called is False
 
 
 class TestWhen:
@@ -2672,41 +2718,6 @@ class TestArgs:
     def test_is_abstract(self) -> None:
         with pytest.raises(TypeError):
             Args(Anything)  # pyright: ignore[reportAbstractUsage]
-
-    @pytest.mark.parametrize(
-        ("matcher_cls", "prefix", "value", "expected"),
-        [
-            pytest.param(And, (Equals(1),), 2, False, id="and-stops-on-first-false"),
-            pytest.param(Or, (Equals(1),), 1, True, id="or-stops-on-first-true"),
-            pytest.param(
-                Either,
-                (Equals(1), Equals(1)),
-                1,
-                False,
-                id="either-stops-on-second-true",
-            ),
-            pytest.param(
-                Neither, (Equals(1),), 1, False, id="neither-stops-on-first-true"
-            ),
-        ],
-    )
-    def test_short_circuits_once_outcome_is_decided(
-        self,
-        matcher_cls: type[Args],
-        prefix: tuple[object, ...],
-        value: object,
-        expected: bool,
-    ) -> None:
-        called = False
-
-        def fail_if_called(arg: object) -> bool:
-            nonlocal called
-            called = True
-            raise AssertionError("should not be evaluated")
-
-        matcher = matcher_cls(*prefix, MatchedBy(fail_if_called))
-        assert matcher.matches(value) is expected
-        assert called is False
 
 
 class TestMatcher:
