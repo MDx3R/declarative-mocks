@@ -215,7 +215,7 @@ bus.expect(
     payload=PartialMapping(
         {
             "order_id": GreaterThan(0),
-            # Matchers compose with &, |, and ~
+            # Matchers compose with &, |, ^, and ~
             "items": (
                 HasLen(GreaterThan(0))
                 & AnyOrder(

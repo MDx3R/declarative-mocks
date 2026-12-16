@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+- Add `Either` (matches when exactly one argument matches; also via `^`) and `Neither` (matches when no argument matches) combinator matchers.
+- Add `OneItem` (matches a collection where exactly one item matches) and `NoItems` (matches a collection where no item matches) collection matchers.
+- Add `Transform(fn, expected)` matcher and composable `Map(fn, *fns)` pipeline builder (`.then(fn)` / `>>`, finalized with `.matches(expected)`).
+- Add `PartialSet(expected)` (set containing every expected item), `SubsetOf(expected)` (set whose every item is allowed by `expected`), and `When(condition, expected)` (short-circuiting guarded matcher).
+- Add `IsException(*exc_types, match=None)` matcher for matching exception instances by type and optional message regex.
+
 ## [0.5.2] - 2026-12-06
 
 - Type `in_order()`, `.not_before()`, and `.requires` to accept `Any` so expectations and observations from different specs and signatures can be combined under strict type checking.
