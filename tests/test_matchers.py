@@ -338,6 +338,13 @@ class TestMap:
         assert matcher.matches("  abcd  ") is True
         assert matcher.matches("  ab  ") is False
 
+    def test_prepends_step_with_reflected_rshift_operator(self) -> None:
+        pipeline = str.strip >> Map(str.lower) >> len
+        assert repr(pipeline) == f"Map({str.strip!r} >> {str.lower!r} >> {len!r})"
+        assert pipeline("  OK  ") == 2
+        assert pipeline.matches(2).matches("  OK  ") is True
+        assert pipeline.matches(2).matches("  abc  ") is False
+
     def test_matches_plain_value_of_final_step_type(self) -> None:
         matcher = Map(str.strip).then(len).matches(2)
         assert matcher.matches("  ok  ") is True

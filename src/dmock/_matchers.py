@@ -814,6 +814,10 @@ class Map(Generic[T, R]):
         """Return a new :class:`Map` with `fn` appended (``pipeline >> fn``)."""
         return self.then(fn)
 
+    def __rrshift__(self, fn: TransformFn[T2, T]) -> Map[T2, R]:
+        """Return a new :class:`Map` with `fn` prepended (``fn >> pipeline``)."""
+        return Map(_Step(fn, self._fn))
+
     def __call__(self, value: T, /) -> R:
         """Apply all transformation steps to `value` in order."""
         return self._fn(value)
