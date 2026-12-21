@@ -17,6 +17,7 @@ from collections.abc import (
 from datetime import datetime, timedelta
 from typing import (
     TYPE_CHECKING,
+    Generic,
     Protocol,
     SupportsFloat,
     TypeAlias,
@@ -25,13 +26,17 @@ from typing import (
 )
 from uuid import UUID
 
+from dmock._protocols import R, T
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
 
+    from dmock._protocols import T2
+
     Predicate = Callable[[Any], bool]
-    TransformFn = Callable[[Any], object]
+    TransformFn = Callable[[T], R]
 
 
 class _AnyArgsSentinel:
@@ -741,7 +746,7 @@ class Transform(Matcher):
         'ok'
     """
 
-    def __init__(self, fn: TransformFn, expected: object, /) -> None:
+    def __init__(self, fn: TransformFn[Any, Any], expected: object, /) -> None:
         self._fn = fn
         self._expected = expected
 
@@ -753,7 +758,7 @@ class Transform(Matcher):
         return f"Transform({self._fn!r}, {self._expected!r})"
 
 
-class Map:
+class Map(Generic[T, R]):
     """Composable transformation pipeline that builds a :class:`Transform` matcher.
 
     Chain steps with :meth:`then` or ``>>``, then finish with :meth:`matches` to
@@ -781,28 +786,47 @@ class Map:
         'done'
     """
 
-    def __init__(self, fn: TransformFn, /, *fns: TransformFn) -> None:
-        self._fns: tuple[TransformFn, ...] = (fn, *fns)
+    _fns: tuple[TransformFn[Any, Any], ...]
 
-    def then(self, fn: TransformFn, /) -> Map:
-        """Return a new :class:`Map` with `fn` appended to the pipeline."""
-        return Map(self._fns[0], *self._fns[1:], fn)
+    @overload
+    def __new__(cls, fn: TransformFn[T, R], /) -> Map[T, R]: ...
 
-    def __rshift__(self, fn: TransformFn) -> Map:
-        """Return a new :class:`Map` with `fn` appended (``pipeline >> fn``)."""
-        return self.then(fn)
+    @overload
+    def __new__(
+        cls, fn1: TransformFn[T, T2], fn2: TransformFn[T2, R], /
+    ) -> Map[T, R]: ...
 
-    def matches(self, expected: object, /) -> Transform:
+    @overload
+    def __new__(
+        cls, fn: TransformFn[T, Any], /, *fns: TransformFn[Any, Any]
+    ) -> Map[T, Any]: ...
+
+    def __new__(
+        cls, fn: TransformFn[Any, Any], /, *fns: TransformFn[Any, Any]
+    ) -> Map[Any, Any]:
+        instance = super().__new__(cls)
+        instance._fns = (fn, *fns)
+        return instance
+
+    def matches(self, expected: R, /) -> Transform:
         """Return a :class:`Transform` matching the pipeline output against `expected`."""
         return Transform(self, expected)
 
-    def __call__(self, value: object, /) -> object:
+    def then(self, fn: TransformFn[R, T2], /) -> Map[T, T2]:
+        """Return a new :class:`Map` with `fn` appended to the pipeline."""
+        return Map(self._fns[0], *self._fns[1:], fn)
+
+    def __rshift__(self, fn: TransformFn[R, T2]) -> Map[T, T2]:
+        """Return a new :class:`Map` with `fn` appended (``pipeline >> fn``)."""
+        return self.then(fn)
+
+    def __call__(self, value: T, /) -> R:
         """Apply all transformation steps to `value` in order."""
         result = value
         for fn in self._fns:
             result = fn(result)
 
-        return result
+        return cast("R", result)
 
     def __repr__(self) -> str:
         return f"Map({' >> '.join(map(repr, self._fns))})"
