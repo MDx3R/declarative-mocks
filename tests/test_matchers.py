@@ -338,10 +338,10 @@ class TestMap:
         assert matcher.matches("  abcd  ") is True
         assert matcher.matches("  ab  ") is False
 
-    def test_accepts_multiple_initial_steps(self) -> None:
-        matcher = Map(str.strip, str.lower).matches("ok")
-        assert matcher.matches("  OK  ") is True
-        assert matcher.matches("  no  ") is False
+    def test_matches_plain_value_of_final_step_type(self) -> None:
+        matcher = Map(str.strip).then(len).matches(2)
+        assert matcher.matches("  ok  ") is True
+        assert matcher.matches("  abc  ") is False
 
     def test_is_immutable_when_branching(self) -> None:
         base = Map(str.strip)

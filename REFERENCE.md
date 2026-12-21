@@ -183,7 +183,7 @@ Every matcher reads left-to-right from the actual argument: **`value` → `Match
 | `Is(expected)`                               | Value is the same object as `expected`                                                                     |
 | `MatchedBy(predicate)`                       | Custom predicate on the value                                                                              |
 | `Transform(fn, expected)`                    | Applies `fn` to the value and matches the result against `expected`                                        |
-| `Map(fn, *fns)`                              | Composable transformation pipeline (`.then(fn)` / `>>`) finished with `.matches(expected)`                 |
+| `Map(fn)`                                    | Composable transformation pipeline (`.then(fn)` / `>>`) finished with `.matches(expected)`                 |
 | `Capture(matcher=Anything)`                  | Matches `matcher` and records matched values (`.value`, `.values`)                                         |
 | `TRUTHY` / `FALSY`                           | Truthy or falsy value                                                                                      |
 | `IS_CALLABLE`                                | Callable value (`callable(value)`)                                                                         |

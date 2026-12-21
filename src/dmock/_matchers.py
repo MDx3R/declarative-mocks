@@ -26,14 +26,12 @@ from typing import (
 )
 from uuid import UUID
 
-from dmock._protocols import R, T
+from dmock._protocols import T2, R, T
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
-
-    from dmock._protocols import T2
 
     Predicate = Callable[[Any], bool]
     TransformFn = Callable[[T], R]
@@ -758,6 +756,22 @@ class Transform(Matcher):
         return f"Transform({self._fn!r}, {self._expected!r})"
 
 
+class _Step(Generic[T, T2, R]):
+    """Internal callable composing two transformation steps."""
+
+    def __init__(
+        self, first: TransformFn[T, T2], second: TransformFn[T2, R], /
+    ) -> None:
+        self._first = first
+        self._second = second
+
+    def __call__(self, value: T, /) -> R:
+        return self._second(self._first(value))
+
+    def __repr__(self) -> str:
+        return f"{self._first!r} >> {self._second!r}"
+
+
 class Map(Generic[T, R]):
     """Composable transformation pipeline that builds a :class:`Transform` matcher.
 
@@ -767,7 +781,6 @@ class Map(Generic[T, R]):
 
     Args:
         fn: Initial transformation callable.
-        *fns: Optional additional transformation callables applied in order.
 
     Examples:
         >>> from dmock import DeclarativeMock, Equals, GreaterThan, Map
@@ -786,27 +799,8 @@ class Map(Generic[T, R]):
         'done'
     """
 
-    _fns: tuple[TransformFn[Any, Any], ...]
-
-    @overload
-    def __new__(cls, fn: TransformFn[T, R], /) -> Map[T, R]: ...
-
-    @overload
-    def __new__(
-        cls, fn1: TransformFn[T, T2], fn2: TransformFn[T2, R], /
-    ) -> Map[T, R]: ...
-
-    @overload
-    def __new__(
-        cls, fn: TransformFn[T, Any], /, *fns: TransformFn[Any, Any]
-    ) -> Map[T, Any]: ...
-
-    def __new__(
-        cls, fn: TransformFn[Any, Any], /, *fns: TransformFn[Any, Any]
-    ) -> Map[Any, Any]:
-        instance = super().__new__(cls)
-        instance._fns = (fn, *fns)
-        return instance
+    def __init__(self, fn: TransformFn[T, R], /) -> None:
+        self._fn = fn
 
     def matches(self, expected: R, /) -> Transform:
         """Return a :class:`Transform` matching the pipeline output against `expected`."""
@@ -814,7 +808,7 @@ class Map(Generic[T, R]):
 
     def then(self, fn: TransformFn[R, T2], /) -> Map[T, T2]:
         """Return a new :class:`Map` with `fn` appended to the pipeline."""
-        return Map(self._fns[0], *self._fns[1:], fn)
+        return Map(_Step(self._fn, fn))
 
     def __rshift__(self, fn: TransformFn[R, T2]) -> Map[T, T2]:
         """Return a new :class:`Map` with `fn` appended (``pipeline >> fn``)."""
@@ -822,14 +816,10 @@ class Map(Generic[T, R]):
 
     def __call__(self, value: T, /) -> R:
         """Apply all transformation steps to `value` in order."""
-        result = value
-        for fn in self._fns:
-            result = fn(result)
-
-        return cast("R", result)
+        return self._fn(value)
 
     def __repr__(self) -> str:
-        return f"Map({' >> '.join(map(repr, self._fns))})"
+        return f"Map({self._fn!r})"
 
 
 TRUTHY = MatchedBy(bool)
