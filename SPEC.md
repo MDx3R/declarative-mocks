@@ -9,8 +9,8 @@ The library provides a **declarative** layer over `unittest.mock` (typically `Mo
 ## Core principles
 
 1. **Order matters (per-name)** - interactions (expectations or observations) for the same attribute name are consumed in the order they were registered. Interactions for different method names are independent and may be called in any order unless linked with `not_before` / `in_order` or chained `.expect()` / `.observe()`.
-2. **Whitelist proxy (`DeclarativeMock`)** - any call to a spec method without a prior `expect()` registration raises `UnexpectedCallError`. The mock is strict by default; regular methods do not fall through to `unittest.mock` defaults. Exception: dunder methods (e.g. `__repr__`, `__str__`) delegate to the internal Mock when not explicitly registered via `expect()`. The DSL names `expect`, `property`, and `verify` are reserved on `DeclarativeMock`; attempting to register an expectation or property for any of them raises `ConfigurationError`.
-3. **Pass-through spy (`DeclarativeSpy`)** - wraps a live object instance (passing a class/type raises `ConfigurationError`). By default (`strict=False`), unhooked attributes and methods delegate directly to the wrapped object; when `strict=True`, accessing an unhooked callable attribute raises `UnexpectedCallError` while non-callable data and dunder attributes still delegate. Methods registered via `observe()` still execute on the real object, while their arguments, ordering, call counts, and return values or raised exceptions are checked against the declared observations. A call to a hooked method whose arguments match no non-exhausted observation raises `UnexpectedCallError`. The DSL names `observe` and `verify` are reserved on `DeclarativeSpy`; attempting to register an observation for either raises `ConfigurationError`.
+2. **Whitelist proxy (`DeclarativeMock`)** - any call to a spec method without a prior `expect()` registration raises `UnexpectedCallError`. The mock is strict by default; regular methods do not fall through to `unittest.mock` defaults. Exception: unhooked custom dunder methods delegate to the internal Mock (`__repr__` and unhooked `__str__` format the mock itself), and unhooked context manager protocols (`__enter__`/`__exit__`, `__aenter__`/`__aexit__`) pass through (returning `self` on enter and `None` on exit). Registered dunders are dispatched through the expectation table before dunder fallthrough. The DSL names `expect`, `property`, and `verify` are reserved on `DeclarativeMock`; attempting to register an expectation or property for any of them raises `ConfigurationError`.
+3. **Pass-through spy (`DeclarativeSpy`)** - wraps a live object instance (passing a class/type raises `ConfigurationError`). By default (`strict=False`), unhooked attributes and methods delegate directly to the wrapped object; when `strict=True`, accessing an unhooked callable attribute or calling an unhooked `__call__` raises `UnexpectedCallError`, while non-callable data and other dunder attributes still delegate. Methods registered via `observe()` still execute on the real object, while their arguments, ordering, call counts, and return values or raised exceptions are checked against the declared observations. A call to a hooked method whose arguments match no non-exhausted observation raises `UnexpectedCallError`. The DSL names `observe` and `verify` are reserved on `DeclarativeSpy`; attempting to register an observation for either raises `ConfigurationError`.
 4. **Explicit beats implicit** - an expectation or observation without arguments means "called with no arguments", not "any arguments". To accept arbitrary values, matchers such as `Anything` / `Anything()`, or variadic wildcards `ANY_ARGS` / `ANY_KWARGS`, must be used explicitly.
 5. **Positional vs keyword** - matching distinguishes positional-only, keyword-only, and mixed call shapes as in Python: the same value passed positionally vs by keyword is not interchangeable unless the DSL explicitly allows it.
 6. **Sync and async** - async methods on the spec or wrapped object are detected automatically. The installed wrapper is a nested `async def`, so `inspect.iscoroutinefunction` is true on every supported Python. The same DSL (`returns`, `raises`, `runs`, `condition`, quantifiers) applies to both sync and async methods. On `DeclarativeMock`, `runs()` accepts a sync callable or an `async def`; when the spec method is async, an awaitable result is awaited.
@@ -54,12 +54,36 @@ When the quantifier allows more calls than there are outcomes, the **last** outc
 - **condition(func, \*, repeat=1)** - calls `func(result)` with the real return value or raised exception and asserts it returns truthy. Raises `UnexpectedObservationError` if falsy; otherwise returns the real value or re-raises the original exception.
 - **No explicit check** - records the call and counts toward the quantifier without checking the return value or exception.
 
+## Protocol dunders and `isinstance`
+
+Both `DeclarativeMock` and `DeclarativeSpy` expose only the Python protocol dunders declared by the `spec` or wrapped object:
+
+- **Context managers:** `__enter__`/`__exit__` and `__aenter__`/`__aexit__` (bound only when both entry and exit methods exist on the target).
+- **Iterables & iterators:** `__iter__`, `__next__`, `__aiter__`, `__anext__`.
+- **Callables:** sync or `async def` `__call__` (detected without false positives from `type.__call__`).
+
+Both proxies forward `__class__` to the underlying spec / wrapped object's class, so `isinstance(mock, Spec)`, `isinstance(spy, type(obj))`, `callable(...)`, and ABC checks (`AbstractContextManager`, `AbstractAsyncContextManager`, `Iterable`, `Iterator`, `AsyncIterable`, `AsyncIterator`, `Callable`) match the target faithfully while `isinstance(mock, DeclarativeMock)` / `isinstance(spy, DeclarativeSpy)` remain true.
+
+### `DeclarativeMock` protocol behavior
+
+- **Context managers (`with` / `async with`):** unhooked `__enter__`/`__aenter__` returns `self` and unhooked `__exit__`/`__aexit__` returns `None` (zero-boilerplate passthrough). When registered via `expect()`, `DefaultOutcome` (no explicit `.returns()`/`.raises()`/`.runs()`) also returns `self` on enter and `None` on exit.
+- **Iterables & iterators (`for` / `async for`, `next` / `anext`):** unhooked calls raise `UnexpectedCallError` (whitelist semantics), except unhooked `__iter__`/`__aiter__` returns `self` when `__next__`/`__anext__` is hooked so iteration drives the registered step expectations. With `DefaultOutcome`, `__iter__` returns `self` if `__next__` is hooked else an empty iterator; `__aiter__` returns `self` if `__anext__` is hooked else an empty async iterator; `__next__` raises `StopIteration`; `__anext__` raises `StopAsyncIteration`.
+- **Callables (`mock(...)` / `await mock(...)`):** unhooked calls raise `UnexpectedCallError`. With `DefaultOutcome`, delegates to the internal `unittest.mock.Mock`.
+- **String representation (`str(mock)`):** unhooked `str(mock)` returns `repr(mock)`. When `"__str__"` is registered via `expect("__str__")`, `str(mock)` dispatches through the expectation table.
+
+### `DeclarativeSpy` protocol behavior
+
+- Unhooked protocol dunders delegate directly to the wrapped object (including in `strict=True` mode, except unhooked `__call__` which raises `UnexpectedCallError` under `strict=True`).
+- When `__enter__`, `__aenter__`, `__iter__`, or `__aiter__` on the wrapped object returns the wrapped object itself, the spy returns `self` instead so method calls inside `with`/`async with` or iteration steps remain observed by the spy. If a distinct resource or iterator is returned, it is returned as-is.
+- Registered observations on any protocol dunder (`spy.observe(Cls.__aenter__)`, `spy.observe(Cls.__next__)`, `spy.observe("__call__", ...)`, etc.) execute the real dunder and verify arguments, ordering, call counts, and outcomes as with regular methods.
+- `str(spy)` delegates to the wrapped object's `__str__` (pass-through when unhooked, and observed when `"__str__"` is registered via `observe("__str__")`), while `repr(spy)` always formats the spy itself.
+
 ## Property stubs
 
 - `property(name, value)` registers a **stub attribute** that returns `value` directly when the attribute is accessed on the mock (no call required). `name` is a string or the property (or other spec attribute) object. A property object lets a type checker check `value` against the property's type. A string leaves `value` unchecked.
 - Same spec-validation as `expect()`: raises `AttributeError` if `name` is not on the spec.
 - Property stubs have no quantifier tracking and are always considered satisfied; `verify()` ignores them.
-- Registering a property stub for a name that already has an `expect()` registration (or vice versa) raises `ConfigurationError` immediately at configuration time.
+- Registering a property stub for a name that already has an `expect()` registration (or vice versa), or for a protocol / representation dunder (`__enter__`, `__exit__`, `__aenter__`, `__aexit__`, `__iter__`, `__next__`, `__aiter__`, `__anext__`, `__call__`, `__str__`, `__repr__`), raises `ConfigurationError` immediately at configuration time.
 
 ## Verification
 

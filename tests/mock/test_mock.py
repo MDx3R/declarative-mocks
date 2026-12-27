@@ -4,6 +4,16 @@ from __future__ import annotations
 
 import inspect
 from abc import ABC, abstractmethod
+from collections.abc import (
+    AsyncIterable,
+    AsyncIterator,
+    Callable,
+    Iterable,
+    Iterator,
+)
+from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from enum import Enum
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, Mock, NonCallableMagicMock
 
 import pytest
@@ -16,6 +26,7 @@ from dmock import (
     LessThan,
     MatchedBy,
 )
+from dmock._dunder import EmptyAsyncIterator, ProtocolInspector
 from dmock._exceptions import (
     BlockedCallError,
     ConfigurationError,
@@ -26,6 +37,10 @@ from dmock._exceptions import (
 )
 from dmock._interaction import in_order
 from dmock._mock import DeclarativeMock, dmock
+
+
+if TYPE_CHECKING:
+    from types import TracebackType
 
 
 # ---------------------------------------------------------------------------
@@ -1502,3 +1517,732 @@ class TestInOrder:
         assert mock.process_order(1) == "b"
         assert mock.greet(name="ada") == "hi"
         mock.verify()
+
+
+# ---------------------------------------------------------------------------
+# Protocol fixtures for dunder support
+# ---------------------------------------------------------------------------
+
+
+class SyncUnitOfWork(ABC):
+    @abstractmethod
+    def __enter__(self) -> SyncUnitOfWork: ...
+    @abstractmethod
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool | None: ...
+    @abstractmethod
+    def commit(self) -> None: ...
+
+
+class AsyncUnitOfWork(ABC):
+    @abstractmethod
+    async def __aenter__(self) -> AsyncUnitOfWork: ...
+    @abstractmethod
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool | None: ...
+    @abstractmethod
+    async def commit(self) -> None: ...
+
+
+class SyncStream(ABC):
+    @abstractmethod
+    def __iter__(self) -> Iterator[int]: ...
+    @abstractmethod
+    def __next__(self) -> int: ...
+
+
+class AsyncStream(ABC):
+    @abstractmethod
+    def __aiter__(self) -> AsyncIterator[str]: ...
+    @abstractmethod
+    async def __anext__(self) -> str: ...
+
+
+class SyncHandler(ABC):
+    @abstractmethod
+    def __call__(self, order_id: int) -> str: ...
+
+
+class AsyncHandler(ABC):
+    @abstractmethod
+    async def __call__(self, order_id: int) -> str: ...
+
+
+# ---------------------------------------------------------------------------
+# isinstance & protocol capability fidelity
+# ---------------------------------------------------------------------------
+
+
+class TestProtocolCapabilitiesAndIsinstance:
+    def test_plain_spec_isinstance_and_no_false_protocols(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+
+        # Assert
+        assert isinstance(mock, MyService)
+        assert isinstance(mock, DeclarativeMock)
+        assert not isinstance(mock, AbstractContextManager)
+        assert not isinstance(mock, AbstractAsyncContextManager)
+        assert not isinstance(mock, Iterable)
+        assert not isinstance(mock, Iterator)
+        assert not isinstance(mock, AsyncIterable)
+        assert not isinstance(mock, AsyncIterator)
+        assert not isinstance(mock, Callable)
+        assert not callable(mock)
+
+    def test_protocol_specs_match_only_declared_abcs(self) -> None:
+        # Arrange
+        sync_uow = DeclarativeMock(SyncUnitOfWork)
+        async_uow = DeclarativeMock(AsyncUnitOfWork)
+        sync_stream = DeclarativeMock(SyncStream)
+        async_stream = DeclarativeMock(AsyncStream)
+        sync_handler = DeclarativeMock(SyncHandler)
+        async_handler = DeclarativeMock(AsyncHandler)
+
+        # Assert
+        assert isinstance(sync_uow, SyncUnitOfWork)
+        assert isinstance(sync_uow, AbstractContextManager)
+        assert not isinstance(sync_uow, AbstractAsyncContextManager)
+        assert not callable(sync_uow)
+
+        assert isinstance(async_uow, AsyncUnitOfWork)
+        assert isinstance(async_uow, AbstractAsyncContextManager)
+        assert not isinstance(async_uow, AbstractContextManager)
+        assert not callable(async_uow)
+
+        assert isinstance(sync_stream, Iterable)
+        assert isinstance(sync_stream, Iterator)
+        assert not isinstance(sync_stream, AsyncIterable)
+
+        assert isinstance(async_stream, AsyncIterable)
+        assert isinstance(async_stream, AsyncIterator)
+        assert not isinstance(async_stream, Iterable)
+
+        assert callable(sync_handler)
+        assert isinstance(sync_handler, Callable)
+        assert not inspect.iscoroutinefunction(sync_handler.__call__)
+
+        assert callable(async_handler)
+        assert isinstance(async_handler, Callable)
+        assert inspect.iscoroutinefunction(async_handler.__call__)
+
+    def test_callable_detection_handles_instances_functions_and_disabled_call(
+        self,
+    ) -> None:
+        # Arrange
+        class ConcreteCallable:
+            def __call__(self, x: int) -> int:
+                return x
+
+        class DisabledCallable:
+            __call__ = None  # type: ignore[assignment]
+
+        class StaticAsyncCallable:
+            @staticmethod
+            async def __call__(x: int) -> int:
+                return x
+
+        class AsyncAdder:
+            async def __call__(self, x: int) -> int:
+                return x + 10
+
+        class NonDescriptorAsyncCallable:
+            __call__ = AsyncAdder()
+
+        class PlainNonCallable:
+            pass
+
+        async def async_fn(x: int) -> int:
+            return x
+
+        shadowed_sync = ConcreteCallable()
+        shadowed_sync.__dict__["__call__"] = async_fn
+
+        # Assert
+        assert ProtocolInspector.is_callable(ConcreteCallable())
+        assert not ProtocolInspector.is_async_callable(ConcreteCallable())
+        assert not ProtocolInspector.is_async_callable(shadowed_sync)
+        assert not ProtocolInspector.is_async_callable(PlainNonCallable)
+        assert ProtocolInspector.is_callable(async_fn)
+        assert ProtocolInspector.is_async_callable(async_fn)
+        assert ProtocolInspector.is_async_callable(StaticAsyncCallable)
+        assert ProtocolInspector.is_async_callable(StaticAsyncCallable())
+        assert ProtocolInspector.is_async_callable(NonDescriptorAsyncCallable)
+        assert ProtocolInspector.is_async_callable(NonDescriptorAsyncCallable())
+        assert not ProtocolInspector.is_callable(DisabledCallable)
+        assert not callable(DeclarativeMock(DisabledCallable))
+
+    def test_uninitialized_mock_class_falls_back_to_type(self) -> None:
+        # Arrange
+        bare = object.__new__(DeclarativeMock)
+
+        # Assert
+        assert bare.__class__ is DeclarativeMock
+
+    def test_hooked_custom_dunder_dispatches_via_getattr(self) -> None:
+        # Arrange
+        class WithCustomDunder:
+            def __custom__(self, x: int) -> str:
+                return str(x)
+
+        mock = DeclarativeMock(WithCustomDunder)
+        mock.expect("__custom__", 7).returns("seven").once()
+
+        # Act
+        result = mock.__custom__(7)
+
+        # Assert
+        assert result == "seven"
+        mock.verify()
+
+    def test_iterable_only_partial_cm_and_dual_cm_specs(self) -> None:
+        # Arrange
+        class SyncIterableOnly(ABC):
+            @abstractmethod
+            def __iter__(self) -> Iterator[int]: ...
+
+        class AsyncIterableOnly(ABC):
+            @abstractmethod
+            def __aiter__(self) -> AsyncIterator[str]: ...
+
+        class EnterOnly(ABC):
+            @abstractmethod
+            def __enter__(self) -> EnterOnly: ...
+
+        class DualContextManager(ABC):
+            @abstractmethod
+            def __enter__(self) -> DualContextManager: ...
+            @abstractmethod
+            def __exit__(
+                self,
+                exc_type: type[BaseException] | None,
+                exc_val: BaseException | None,
+                exc_tb: TracebackType | None,
+            ) -> bool | None: ...
+            @abstractmethod
+            async def __aenter__(self) -> DualContextManager: ...
+            @abstractmethod
+            async def __aexit__(
+                self,
+                exc_type: type[BaseException] | None,
+                exc_val: BaseException | None,
+                exc_tb: TracebackType | None,
+            ) -> bool | None: ...
+
+        sync_it = DeclarativeMock(SyncIterableOnly)
+        async_it = DeclarativeMock(AsyncIterableOnly)
+        enter_only = DeclarativeMock(EnterOnly)
+        dual = DeclarativeMock(DualContextManager)
+
+        # Assert
+        assert isinstance(sync_it, Iterable)
+        assert not isinstance(sync_it, Iterator)
+        with pytest.raises(AttributeError):
+            sync_it.expect("__next__")
+
+        assert isinstance(async_it, AsyncIterable)
+        assert not isinstance(async_it, AsyncIterator)
+        with pytest.raises(AttributeError):
+            async_it.expect("__anext__")
+
+        assert not isinstance(enter_only, AbstractContextManager)
+        with pytest.raises(AttributeError):
+            enter_only.expect("__enter__")
+
+        assert isinstance(dual, AbstractContextManager)
+        assert isinstance(dual, AbstractAsyncContextManager)
+        with dual as tx:
+            assert tx is dual
+
+    def test_enum_spec_does_not_leak_metaclass_iter(self) -> None:
+        # Arrange
+        class Color(Enum):
+            RED = "red"
+
+        mock = DeclarativeMock(Color)
+
+        # Assert
+        assert not isinstance(mock, Iterable)
+        with pytest.raises(AttributeError):
+            mock.expect("__iter__")
+        with pytest.raises(TypeError):
+            iter(mock)  # type: ignore[call-overload]
+
+    def test_property_rejects_protocol_dunders(self) -> None:
+        # Arrange
+        uow = DeclarativeMock(SyncUnitOfWork)
+        handler = DeclarativeMock(SyncHandler)
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="__enter__"):
+            uow.property("__enter__", 123)
+
+        with pytest.raises(ConfigurationError, match="__call__"):
+            handler.property("__call__", 456)
+
+        with pytest.raises(ConfigurationError, match="__str__"):
+            handler.property("__str__", "x")
+
+        with pytest.raises(ConfigurationError, match="__repr__"):
+            handler.property("__repr__", "y")
+
+    def test_str_dunder_passthrough_and_hooked_expectation(self) -> None:
+        # Arrange
+        class Order:
+            def __str__(self) -> str:
+                return "order"
+
+        mock = DeclarativeMock(Order)
+
+        # Assert: unhooked str() falls back to repr()
+        assert str(mock) == "DeclarativeMock(spec=Order)"
+
+        # Arrange: hooked __str__
+        mock.expect("__str__").returns("order-42").once()
+
+        # Act & Assert
+        assert str(mock) == "order-42"
+        mock.verify()
+
+
+# ---------------------------------------------------------------------------
+# Sync & Async Context Manager protocols
+# ---------------------------------------------------------------------------
+
+
+class TestContextManagerProtocols:
+    def test_sync_cm_unhooked_passthrough_returns_self_and_propagates_errors(
+        self,
+    ) -> None:
+        # Arrange
+        uow = DeclarativeMock(SyncUnitOfWork)
+        uow.expect(SyncUnitOfWork.commit).returns(None).once()
+
+        # Act
+        with uow as tx:
+            assert tx is uow
+            tx.commit()
+
+        # Assert
+        uow.verify()
+
+        with pytest.raises(RuntimeError, match="boom"), uow:
+            raise RuntimeError("boom")
+
+    def test_sync_cm_hooked_expectations_default_returns_and_suppression(
+        self,
+    ) -> None:
+        # Arrange
+        uow = DeclarativeMock(SyncUnitOfWork)
+        entered = uow.expect(SyncUnitOfWork.__enter__).once()
+        committed = uow.expect(SyncUnitOfWork.commit).returns(None).once()
+        exited = uow.expect(SyncUnitOfWork.__exit__, None, None, None).once()
+        in_order(entered, committed, exited)
+
+        # Act
+        with uow as tx:
+            assert tx is uow
+            tx.commit()
+
+        # Assert
+        uow.verify()
+
+        # Arrange: suppress exception with returns(True)
+        uow2 = DeclarativeMock(SyncUnitOfWork)
+        uow2.expect(
+            SyncUnitOfWork.__exit__, ValueError, Anything(), Anything()
+        ).returns(True).once()
+
+        # Act
+        with uow2:
+            raise ValueError("suppressed")
+
+        # Assert
+        uow2.verify()
+
+    async def test_async_cm_unhooked_passthrough_returns_self_and_propagates_errors(
+        self,
+    ) -> None:
+        # Arrange
+        uow = DeclarativeMock(AsyncUnitOfWork)
+        uow.expect(AsyncUnitOfWork.commit).returns(None).once()
+
+        # Act
+        async with uow as tx:
+            assert tx is uow
+            await tx.commit()
+
+        # Assert
+        uow.verify()
+
+        with pytest.raises(RuntimeError, match="async-boom"):
+            async with uow:
+                raise RuntimeError("async-boom")
+
+    async def test_async_cm_hooked_expectations_and_async_runs(self) -> None:
+        # Arrange
+        uow = DeclarativeMock(AsyncUnitOfWork)
+        events: list[str] = []
+
+        async def on_exit(
+            exc_type: type[BaseException] | None,
+            exc_val: BaseException | None,
+            exc_tb: TracebackType | None,
+        ) -> bool:
+            events.append(f"exit:{exc_type}")
+            return True
+
+        entered = uow.expect(AsyncUnitOfWork.__aenter__).once()
+        exited = (
+            uow.expect(AsyncUnitOfWork.__aexit__, ValueError, Anything(), Anything())
+            .runs(on_exit)
+            .once()
+        )
+        in_order(entered, exited)
+
+        # Act
+        async with uow as tx:
+            assert tx is uow
+            raise ValueError("handled")
+
+        # Assert
+        assert events == ["exit:<class 'ValueError'>"]
+        uow.verify()
+
+    async def test_async_cm_default_exit_outcome_returns_none(self) -> None:
+        # Arrange
+        uow = DeclarativeMock(AsyncUnitOfWork)
+        uow.expect(AsyncUnitOfWork.__aenter__).once()
+        uow.expect(AsyncUnitOfWork.__aexit__, None, None, None).once()
+
+        # Act
+        async with uow as tx:
+            assert tx is uow
+
+        # Assert
+        uow.verify()
+
+    def test_non_cm_spec_rejects_with_and_expect(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+
+        # Act & Assert
+        with pytest.raises(AttributeError):
+            mock.expect("__enter__")
+
+        with pytest.raises(AttributeError):
+            mock.expect("__aenter__")
+
+        with pytest.raises(TypeError), mock:  # type: ignore[attr-defined]
+            pass
+
+    def test_sync_cm_custom_resource_enter_error_and_exit_error(self) -> None:
+        # Arrange: __enter__ returns a separate resource
+        resource = DeclarativeMock(SyncUnitOfWork)
+        uow = DeclarativeMock(SyncUnitOfWork)
+        uow.expect(SyncUnitOfWork.__enter__).returns(resource).once()
+        uow.expect(SyncUnitOfWork.__exit__, None, None, None).once()
+
+        # Act
+        with uow as tx:
+            assert tx is resource
+
+        # Assert
+        uow.verify()
+
+        # Arrange: __enter__ raises (no __exit__ invoked)
+        failing_enter = DeclarativeMock(SyncUnitOfWork)
+        failing_enter.expect(SyncUnitOfWork.__enter__).raises(ConnectionError).once()
+
+        # Act & Assert
+        with pytest.raises(ConnectionError), failing_enter:
+            pass  # pragma: no cover
+        failing_enter.verify()
+
+        # Arrange: __exit__ raises on commit
+        failing_exit = DeclarativeMock(SyncUnitOfWork)
+        failing_exit.expect(SyncUnitOfWork.__exit__, None, None, None).raises(
+            RuntimeError("commit failed")
+        ).once()
+
+        # Act & Assert
+        with pytest.raises(RuntimeError, match="commit failed"), failing_exit:
+            pass
+        failing_exit.verify()
+
+    async def test_async_cm_custom_resource_enter_error_and_exit_error(self) -> None:
+        # Arrange: __aenter__ returns a separate resource
+        resource = DeclarativeMock(AsyncUnitOfWork)
+        uow = DeclarativeMock(AsyncUnitOfWork)
+        uow.expect(AsyncUnitOfWork.__aenter__).returns(resource).once()
+        uow.expect(AsyncUnitOfWork.__aexit__, None, None, None).once()
+
+        # Act
+        async with uow as tx:
+            assert tx is resource
+
+        # Assert
+        uow.verify()
+
+        # Arrange: __aenter__ raises (no __aexit__ invoked)
+        failing_enter = DeclarativeMock(AsyncUnitOfWork)
+        failing_enter.expect(AsyncUnitOfWork.__aenter__).raises(ConnectionError).once()
+
+        # Act & Assert
+        with pytest.raises(ConnectionError):
+            async with failing_enter:
+                pass  # pragma: no cover
+        failing_enter.verify()
+
+        # Arrange: __aexit__ raises on commit
+        failing_exit = DeclarativeMock(AsyncUnitOfWork)
+        failing_exit.expect(AsyncUnitOfWork.__aexit__, None, None, None).raises(
+            RuntimeError("commit failed")
+        ).once()
+
+        # Act & Assert
+        with pytest.raises(RuntimeError, match="commit failed"):
+            async with failing_exit:
+                pass
+        failing_exit.verify()
+
+
+# ---------------------------------------------------------------------------
+# Sync & Async Iterable / Iterator protocols
+# ---------------------------------------------------------------------------
+
+
+class TestIteratorProtocols:
+    def test_sync_iterable_and_iterator_unhooked_raise_unregistered_call(self) -> None:
+        # Arrange
+        stream = DeclarativeMock(SyncStream)
+
+        # Act & Assert
+        with pytest.raises(UnregisteredCallError, match="__iter__"):
+            list(stream)
+
+        with pytest.raises(UnregisteredCallError, match="__next__"):
+            next(stream)
+
+    def test_sync_iterable_hooked_iter_and_default_outcome(self) -> None:
+        # Arrange
+        stream = DeclarativeMock(SyncStream)
+        stream.expect(SyncStream.__iter__).returns(iter([10, 20])).once()
+
+        # Act
+        items = list(stream)
+
+        # Assert
+        assert items == [10, 20]
+        stream.verify()
+
+        # Arrange: DefaultOutcome on __iter__
+        stream2 = DeclarativeMock(SyncStream)
+        stream2.expect(SyncStream.__iter__).once()
+        assert list(stream2) == []
+        stream2.verify()
+
+    def test_sync_iterator_hooked_next_uses_self_from_iter(self) -> None:
+        # Arrange
+        stream = DeclarativeMock(SyncStream)
+        stream.expect(SyncStream.__next__).returns(1).returns(2).raises(
+            StopIteration
+        ).times(3)
+
+        # Act
+        items = list(stream)
+
+        # Assert
+        assert items == [1, 2]
+        stream.verify()
+
+        # Arrange: DefaultOutcome on __next__ raises StopIteration
+        stream2 = DeclarativeMock(SyncStream)
+        stream2.expect(SyncStream.__next__).once()
+        with pytest.raises(StopIteration):
+            next(stream2)
+        stream2.verify()
+
+    async def test_async_iterable_and_iterator_unhooked_raise_unregistered_call(
+        self,
+    ) -> None:
+        # Arrange
+        stream = DeclarativeMock(AsyncStream)
+        empty = EmptyAsyncIterator()
+
+        # Act & Assert
+        assert empty.__aiter__() is empty
+        with pytest.raises(UnregisteredCallError, match="__aiter__"):
+            _ = [x async for x in stream]
+
+        with pytest.raises(UnregisteredCallError, match="__anext__"):
+            await anext(stream)
+
+    async def test_async_iterable_hooked_aiter_and_default_outcome(self) -> None:
+        # Arrange
+        async def generate() -> AsyncIterator[str]:
+            yield "a"
+            yield "b"
+
+        stream = DeclarativeMock(AsyncStream)
+        stream.expect(AsyncStream.__aiter__).runs(generate).once()
+
+        # Act
+        items = [x async for x in stream]
+
+        # Assert
+        assert items == ["a", "b"]
+        stream.verify()
+
+        # Arrange: DefaultOutcome on __aiter__
+        stream2 = DeclarativeMock(AsyncStream)
+        stream2.expect(AsyncStream.__aiter__).once()
+        assert [x async for x in stream2] == []
+        stream2.verify()
+
+    async def test_async_iterator_hooked_anext_uses_self_from_aiter(self) -> None:
+        # Arrange
+        stream = DeclarativeMock(AsyncStream)
+        stream.expect(AsyncStream.__anext__).returns("x").returns("y").raises(
+            StopAsyncIteration
+        ).times(3)
+
+        # Act
+        items = [x async for x in stream]
+
+        # Assert
+        assert items == ["x", "y"]
+        stream.verify()
+
+        # Arrange: DefaultOutcome on __anext__ raises StopAsyncIteration
+        stream2 = DeclarativeMock(AsyncStream)
+        stream2.expect(AsyncStream.__anext__).once()
+        with pytest.raises(StopAsyncIteration):
+            await anext(stream2)
+        stream2.verify()
+
+    def test_non_iterable_spec_rejects_iter_and_expect(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+
+        # Act & Assert
+        with pytest.raises(AttributeError):
+            mock.expect("__iter__")
+
+        with pytest.raises(TypeError):
+            iter(mock)  # type: ignore[call-overload]
+
+    def test_sync_iterator_hooked_iter_default_outcome_delegates_to_hooked_next(
+        self,
+    ) -> None:
+        # Arrange
+        stream = DeclarativeMock(SyncStream)
+        stream.expect(SyncStream.__iter__).once()
+        stream.expect(SyncStream.__next__).returns(10).raises(StopIteration).times(2)
+
+        # Act
+        items = list(stream)
+
+        # Assert
+        assert items == [10]
+        stream.verify()
+
+    async def test_async_iterator_hooked_aiter_default_outcome_delegates_to_hooked_anext(
+        self,
+    ) -> None:
+        # Arrange
+        stream = DeclarativeMock(AsyncStream)
+        stream.expect(AsyncStream.__aiter__).once()
+        stream.expect(AsyncStream.__anext__).returns("hi").raises(
+            StopAsyncIteration
+        ).times(2)
+
+        # Act
+        items = [x async for x in stream]
+
+        # Assert
+        assert items == ["hi"]
+        stream.verify()
+
+
+# ---------------------------------------------------------------------------
+# Sync & Async Callable protocols
+# ---------------------------------------------------------------------------
+
+
+class TestCallableProtocols:
+    def test_sync_callable_whitelist_and_dispatch(self) -> None:
+        # Arrange
+        handler = DeclarativeMock(SyncHandler)
+
+        # Act & Assert: unhooked call rejected
+        with pytest.raises(UnregisteredCallError, match="__call__"):
+            handler(1)
+
+        # Arrange: hooked call
+        handler.expect(SyncHandler.__call__, 42).returns("ok").once()
+        handler.expect(SyncHandler.__call__, 99).once()
+
+        # Act
+        first = handler(42)
+        default_res = handler(99)
+
+        # Assert
+        assert first == "ok"
+        assert isinstance(default_res, Mock)
+        handler.verify()
+
+    async def test_async_callable_whitelist_and_dispatch(self) -> None:
+        # Arrange
+        handler = DeclarativeMock(AsyncHandler)
+
+        # Act & Assert: unhooked call rejected
+        with pytest.raises(UnregisteredCallError, match="__call__"):
+            await handler(1)
+
+        # Arrange: hooked call with returns and async runs
+        async def compute(order_id: int) -> str:
+            return f"order-{order_id}"
+
+        handler.expect(AsyncHandler.__call__, 42).returns("ok").once()
+        handler.expect(AsyncHandler.__call__, 7).runs(compute).once()
+
+        # Act
+        first = await handler(42)
+        second = await handler(7)
+
+        # Assert
+        assert first == "ok"
+        assert second == "order-7"
+        handler.verify()
+
+    def test_non_callable_spec_rejects_call_and_expect(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+
+        # Act & Assert
+        with pytest.raises(AttributeError):
+            mock.expect("__call__")
+
+        with pytest.raises(TypeError):
+            mock()  # type: ignore[operator]
+
+    def test_sync_callable_with_keyword_arguments(self) -> None:
+        # Arrange
+        handler = DeclarativeMock(SyncHandler)
+        handler.expect(SyncHandler.__call__, order_id=42).returns("kw-ok").once()
+
+        # Act
+        result = handler(order_id=42)
+
+        # Assert
+        assert result == "kw-ok"
+        handler.verify()

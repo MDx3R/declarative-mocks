@@ -313,7 +313,7 @@ Planned and under consideration for 0.6.0+:
 - **Async observation checks** - `async def` predicates / `AsyncCheck` in `condition=` for `async def` methods on `DeclarativeSpy`.
 - **Detailed argument mismatch diffs** - pinpoint which argument or nested matcher key failed inside `UnexpectedCallError` candidates.
 - **Property observations on spies** - `spy.property(...)` to observe real property reads on `DeclarativeSpy`.
-- **Context manager & generator shortcuts** - `with` / `async with` and `yield` already work by returning an explicit context manager or generator object from `.returns(...)` / `.runs(...)`, but have no dedicated DSL shortcuts yet.
+- **Context manager & generator shortcuts** - protocol dunders (`__enter__`/`__exit__`, `__aenter__`/`__aexit__`, `__iter__`/`__next__`, `__aiter__`/`__anext__`, `__call__`) and `isinstance` work directly on mocks and spies, and methods returning context managers or generators work via `.returns(...)` / `.runs(...)`, while dedicated high-level DSL shortcuts (`enters()` / `yields()`) remain planned.
 - **Other test runners (low priority)** - unittest and similar runners do not verify mocks on teardown the way the pytest plugin does.
 
 Other ideas belong in GitHub Issues.

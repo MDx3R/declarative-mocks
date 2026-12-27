@@ -2,9 +2,15 @@ from __future__ import annotations
 
 import inspect
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Generic, final, overload
+from typing import TYPE_CHECKING, Generic, cast, final, overload
 from unittest.mock import AsyncMock, Mock
 
+from dmock._dunder import (
+    PROTOCOL_DUNDERS,
+    EmptyAsyncIterator,
+    ProtocolBindings,
+    ProtocolProxyBuilder,
+)
 from dmock._exceptions import (
     BlockedCallError,
     ConfigurationError,
@@ -26,7 +32,8 @@ from dmock._types import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
-    from typing import Any, Concatenate
+    from types import TracebackType
+    from typing import Any, Concatenate, Self
 
     from dmock._interaction import Expectation, Observation
     from dmock._matchers import (
@@ -76,10 +83,9 @@ class DeclarativeMock(Generic[T], _Base):
     """Whitelist proxy over ``unittest.mock.Mock`` with a fluent expectation DSL.
 
     Every spec method must be registered with :meth:`expect` before it is
-    called. Dunder methods fall through to the internal ``Mock`` unless
-    registered. The names ``expect``, ``property``, and ``verify`` are
-    reserved: attempting to register an expectation or property for any of
-    them raises :class:`~dmock.ConfigurationError`.
+    called. The names ``expect``, ``property``, and ``verify`` are
+    reserved: attempting to register an expectation or property
+    for any of them raises :class:`~dmock.ConfigurationError`.
 
     Args:
         spec: Class or protocol whose attributes are allowed. Positional-only.
@@ -116,6 +122,34 @@ class DeclarativeMock(Generic[T], _Base):
     # and rejects an abstract class, so the second overload accepts any class object
     # (anything that has `mro`, actually) whose construction returns `T`.
     @overload
+    def __new__(cls, spec: type[T], /, **kwargs: object) -> Self: ...
+
+    @overload
+    def __new__(cls, spec: ClassOf[T], /, **kwargs: object) -> Self: ...
+
+    def __new__(
+        cls,
+        spec: type[T] | ClassOf[T],
+        /,
+        **kwargs: object,
+    ) -> Self:
+        target_cls = ProtocolProxyBuilder.build(
+            cls,
+            spec,
+            ProtocolBindings(
+                sync_cm=(cls.__enter, cls.__exit),
+                async_cm=(cls.__aenter, cls.__aexit),
+                sync_iterable=cls.__iter,
+                sync_iterator=cls.__next,
+                async_iterable=cls.__aiter,
+                async_iterator=cls.__anext,
+                sync_callable=cls.__call,
+                async_callable=cls.__acall,
+            ),
+        )
+        return object.__new__(target_cls)
+
+    @overload
     def __init__(self, spec: type[T], /, **kwargs: object) -> None: ...
 
     @overload
@@ -128,6 +162,14 @@ class DeclarativeMock(Generic[T], _Base):
         self.__properties: dict[str, object] = {}
         self.__calls: list[RecordedCall] = []
         MockRegistry.add(self)
+
+    @property
+    def __class__(self) -> type[Any]:
+        mock = self.__dict__.get("_DeclarativeMock__mock")
+        if mock is None:
+            return type(self)
+
+        return mock.__class__
 
     # -- Public DSL --
 
@@ -275,7 +317,7 @@ class DeclarativeMock(Generic[T], _Base):
                 f"Cannot register expectation for reserved DSL name {resolved!r}."
             )
 
-        getattr(self.__mock, resolved)  # spec validation
+        self.__validate_spec_attr(resolved)
         if resolved in self.__properties:
             raise ConfigurationError(
                 f"Cannot register expectation for {resolved!r}: "
@@ -326,7 +368,13 @@ class DeclarativeMock(Generic[T], _Base):
                 f"Cannot register property for reserved DSL name {resolved!r}."
             )
 
-        getattr(self.__mock, resolved)  # spec validation
+        if resolved in PROTOCOL_DUNDERS or resolved in {"__str__", "__repr__"}:
+            raise ConfigurationError(
+                f"Cannot register property for dunder {resolved!r}; "
+                "use expect() instead."
+            )
+
+        self.__validate_spec_attr(resolved)
         if resolved in self.__hooked:
             raise ConfigurationError(
                 f"Cannot register property {resolved!r}: "
@@ -368,23 +416,111 @@ class DeclarativeMock(Generic[T], _Base):
 
     def __getattr__(self, name: str) -> Any:
         mock_attr = getattr(self.__mock, name)  # AttributeError if not on spec
-        if name.startswith("__") and name.endswith("__"):
-            return mock_attr
-
         if name in self.__properties:
             return self.__properties[name]
 
-        if name not in self.__hooked:
-            raise UnregisteredCallError(name, self.__calls)
+        if name in self.__hooked:
+            return self.__make_dispatcher(name, mock_attr)
 
+        if name.startswith("__") and name.endswith("__"):
+            return mock_attr
+
+        raise UnregisteredCallError(name, self.__calls)
+
+    # -- Protocol dunder implementations (bound onto type(self) by __new__) --
+
+    def __enter(self) -> object:
+        if "__enter__" not in self.__hooked:
+            return self
+
+        return self.__dispatch("__enter__")
+
+    def __exit(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> object:
+        if "__exit__" not in self.__hooked:
+            return None
+
+        return self.__dispatch("__exit__", exc_type, exc_val, exc_tb)
+
+    async def __aenter(self) -> object:
+        if "__aenter__" not in self.__hooked:
+            return self
+
+        return await self.__dispatch_async("__aenter__")
+
+    async def __aexit(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> object:
+        if "__aexit__" not in self.__hooked:
+            return None
+
+        return await self.__dispatch_async("__aexit__", exc_type, exc_val, exc_tb)
+
+    def __iter(self) -> object:
+        if "__iter__" not in self.__hooked:
+            if "__next__" in self.__hooked:
+                return self
+
+            raise UnregisteredCallError("__iter__", self.__calls)
+
+        return self.__dispatch("__iter__")
+
+    def __next(self) -> object:
+        if "__next__" not in self.__hooked:
+            raise UnregisteredCallError("__next__", self.__calls)
+
+        return self.__dispatch("__next__")
+
+    def __aiter(self) -> object:
+        if "__aiter__" not in self.__hooked:
+            if "__anext__" in self.__hooked:
+                return self
+
+            raise UnregisteredCallError("__aiter__", self.__calls)
+
+        return self.__dispatch("__aiter__")
+
+    async def __anext(self) -> object:
+        if "__anext__" not in self.__hooked:
+            raise UnregisteredCallError("__anext__", self.__calls)
+
+        return await self.__dispatch_async("__anext__")
+
+    def __call(self, *args: object, **kwargs: object) -> object:
+        if "__call__" not in self.__hooked:
+            raise UnregisteredCallError("__call__", self.__calls)
+
+        return self.__dispatch("__call__", *args, **kwargs)
+
+    async def __acall(self, *args: object, **kwargs: object) -> object:
+        if "__call__" not in self.__hooked:
+            raise UnregisteredCallError("__call__", self.__calls)
+
+        return await self.__dispatch_async("__call__", *args, **kwargs)
+
+    # -- Internal dispatch --
+
+    def __validate_spec_attr(self, name: str) -> None:
+        if name in PROTOCOL_DUNDERS:
+            if name not in type(self).__dict__:
+                raise AttributeError(f"Mock object has no attribute {name!r}")
+
+            return
+
+        getattr(self.__mock, name)
+
+    def __make_dispatcher(self, name: str, mock_attr: object) -> Callable[..., object]:
         if isinstance(mock_attr, AsyncMock):
 
             async def async_dispatcher(*args: object, **kwargs: object) -> object:
-                result = self.__dispatch(name, *args, **kwargs)
-                if inspect.isawaitable(result):
-                    return await result
-
-                return result
+                return await self.__dispatch_async(name, *args, **kwargs)
 
             return async_dispatcher
 
@@ -393,7 +529,18 @@ class DeclarativeMock(Generic[T], _Base):
 
         return dispatcher
 
-    # -- Internal dispatch --
+    async def __dispatch_async(
+        self,
+        name: str,
+        /,
+        *args: object,
+        **kwargs: object,
+    ) -> object:
+        result = self.__dispatch(name, *args, **kwargs)
+        if inspect.isawaitable(result):
+            return await result
+
+        return result
 
     def __dispatch(self, name: str, /, *args: object, **kwargs: object) -> object:
         call = RecordedCall(name, args, dict(kwargs))
@@ -439,11 +586,37 @@ class DeclarativeMock(Generic[T], _Base):
             case RunOutcome():
                 return outcome.func(*args, **kwargs)
             case DefaultOutcome():
-                return getattr(self.__mock, name)(*args, **kwargs)
+                return self.__default_outcome(name, args, kwargs)
             case _:
                 raise AssertionError(
                     f"Expected code to be unreachable, but got: {outcome}"
                 )
+
+    def __default_outcome(
+        self,
+        name: str,
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
+    ) -> object:
+        match name:
+            case "__enter__" | "__aenter__":
+                result = self
+            case "__exit__" | "__aexit__":
+                result = None
+            case "__iter__":
+                result = self if "__next__" in self.__hooked else iter(())
+            case "__aiter__":
+                result = self if "__anext__" in self.__hooked else EmptyAsyncIterator()
+            case "__next__":
+                raise StopIteration
+            case "__anext__":
+                raise StopAsyncIteration
+            case "__call__":
+                result = self.__mock(*args, **kwargs)
+            case _:
+                result = getattr(self.__mock, name)(*args, **kwargs)
+
+        return result
 
     def __spec_attribute_name(self, name: object) -> str:
         """Return the spec attribute name for a string, property, or callable."""
@@ -468,6 +641,12 @@ class DeclarativeMock(Generic[T], _Base):
             return attr_name
 
         raise ConfigurationError(f"Cannot resolve a spec attribute name from {name!r}.")
+
+    def __str__(self) -> str:
+        if "__str__" in self.__hooked:
+            return cast("str", self.__dispatch("__str__"))
+
+        return repr(self)
 
     def __repr__(self) -> str:
         spec_name = getattr(self.__mock, "_spec_class", type(None)).__name__

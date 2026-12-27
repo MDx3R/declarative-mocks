@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import inspect
 import re
-from typing import Any
+from collections.abc import (
+    AsyncIterable,
+    AsyncIterator,
+    Callable,
+    Iterable,
+    Iterator,
+)
+from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from functools import partial
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -30,6 +40,10 @@ from dmock._exceptions import (
 from dmock._interaction import in_order
 from dmock._mock import DeclarativeMock
 from dmock._spy import DeclarativeSpy, dspy
+
+
+if TYPE_CHECKING:
+    from types import TracebackType
 
 
 # ---------------------------------------------------------------------------
@@ -582,7 +596,10 @@ class TestPassthroughProxy:
         cls = spy.__class__
 
         # Assert
-        assert cls is DeclarativeSpy
+        assert cls is MyService
+        assert type(spy) is DeclarativeSpy
+        assert isinstance(spy, MyService)
+        assert isinstance(spy, DeclarativeSpy)
 
     def test_strict_mode_blocks_unhooked_sync_call(self) -> None:
         # Arrange
@@ -1806,4 +1823,581 @@ class TestInOrder:
         assert mock.greet("ada") == "hi"
         assert spy.record("done") is True
         mock.verify()
+        spy.verify()
+
+
+# ---------------------------------------------------------------------------
+# Protocol fixtures & tests for DeclarativeSpy
+# ---------------------------------------------------------------------------
+
+
+class RealSyncUoW:
+    def __init__(self, *, suppress: bool = False, resource: object = None) -> None:
+        self.entered = False
+        self.exited = False
+        self.committed = False
+        self._suppress = suppress
+        self._resource = resource
+
+    def __enter__(self) -> object:
+        self.entered = True
+        return self if self._resource is None else self._resource
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool | None:
+        self.exited = True
+        return self._suppress
+
+    def commit(self) -> str:
+        self.committed = True
+        return "committed"
+
+
+class RealAsyncUoW:
+    def __init__(self, *, suppress: bool = False, resource: object = None) -> None:
+        self.entered = False
+        self.exited = False
+        self.committed = False
+        self._suppress = suppress
+        self._resource = resource
+
+    async def __aenter__(self) -> object:
+        self.entered = True
+        return self if self._resource is None else self._resource
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool | None:
+        self.exited = True
+        return self._suppress
+
+    async def commit(self) -> str:
+        self.committed = True
+        return "committed"
+
+
+class RealSyncIterator:
+    def __init__(self, items: list[int]) -> None:
+        self._items = items
+        self._idx = 0
+
+    def __iter__(self) -> RealSyncIterator:
+        return self
+
+    def __next__(self) -> int:
+        if self._idx >= len(self._items):
+            raise StopIteration
+
+        val = self._items[self._idx]
+        self._idx += 1
+        return val
+
+
+class RealAsyncIterator:
+    def __init__(self, items: list[str]) -> None:
+        self._items = items
+        self._idx = 0
+
+    def __aiter__(self) -> RealAsyncIterator:
+        return self
+
+    async def __anext__(self) -> str:
+        if self._idx >= len(self._items):
+            raise StopAsyncIteration
+
+        val = self._items[self._idx]
+        self._idx += 1
+        return val
+
+
+class RealSyncCallable:
+    def __call__(self, x: int) -> int:
+        if x < 0:
+            raise ValueError("negative")
+
+        return x * 2
+
+
+class RealAsyncCallable:
+    async def __call__(self, x: int) -> int:
+        if x < 0:
+            raise ValueError("negative")
+
+        return x * 2
+
+
+class TestSpyProtocols:
+    def test_protocol_isinstance_and_callable_fidelity(self) -> None:
+        # Arrange
+        plain = DeclarativeSpy(MyService())
+        sync_uow = DeclarativeSpy(RealSyncUoW())
+        async_uow = DeclarativeSpy(RealAsyncUoW())
+        sync_iter = DeclarativeSpy(RealSyncIterator([]))
+        async_iter = DeclarativeSpy(RealAsyncIterator([]))
+        sync_fn = DeclarativeSpy(RealSyncCallable())
+        async_fn = DeclarativeSpy(RealAsyncCallable())
+
+        # Assert
+        assert isinstance(plain, MyService)
+        assert not isinstance(plain, AbstractContextManager)
+        assert not isinstance(plain, AbstractAsyncContextManager)
+        assert not isinstance(plain, Iterable)
+        assert not isinstance(plain, AsyncIterable)
+        assert not callable(plain)
+
+        assert isinstance(sync_uow, RealSyncUoW)
+        assert isinstance(sync_uow, AbstractContextManager)
+        assert not isinstance(sync_uow, AbstractAsyncContextManager)
+
+        assert isinstance(async_uow, RealAsyncUoW)
+        assert isinstance(async_uow, AbstractAsyncContextManager)
+        assert not isinstance(async_uow, AbstractContextManager)
+
+        assert isinstance(sync_iter, Iterable)
+        assert isinstance(sync_iter, Iterator)
+
+        assert isinstance(async_iter, AsyncIterable)
+        assert isinstance(async_iter, AsyncIterator)
+
+        assert callable(sync_fn)
+        assert isinstance(sync_fn, Callable)
+        assert not inspect.iscoroutinefunction(sync_fn.__call__)
+
+        assert callable(async_fn)
+        assert isinstance(async_fn, Callable)
+        assert inspect.iscoroutinefunction(async_fn.__call__)
+
+        bare = object.__new__(DeclarativeSpy)
+        assert bare.__class__ is DeclarativeSpy
+
+    def test_sync_cm_passthrough_and_observation(self) -> None:
+        # Arrange: self-returning CM keeps spy active inside `with`
+        real = RealSyncUoW()
+        spy = DeclarativeSpy(real)
+        spy.observe(RealSyncUoW.commit).returns("committed").once()
+
+        # Act
+        with spy as tx:
+            assert tx is spy
+            assert tx.commit() == "committed"
+
+        # Assert
+        assert real.entered
+        assert real.exited
+        assert real.committed
+        spy.verify()
+
+        # Arrange: separate resource returned as-is
+        token = object()
+        spy_res = DeclarativeSpy(RealSyncUoW(resource=token))
+        spy_res.observe(RealSyncUoW.__enter__).returns(token).once()
+        spy_res.observe(RealSyncUoW.__exit__, None, None, None).returns(False).once()
+
+        # Act
+        with spy_res as res:
+            assert res is token
+
+        # Assert
+        spy_res.verify()
+
+    async def test_async_cm_passthrough_and_observation(self) -> None:
+        # Arrange: self-returning async CM keeps spy active inside `async with`
+        real = RealAsyncUoW()
+        spy = DeclarativeSpy(real)
+        spy.observe(RealAsyncUoW.__aenter__).returns(real).once()
+        spy.observe(RealAsyncUoW.commit).returns("committed").once()
+        spy.observe(RealAsyncUoW.__aexit__, None, None, None).returns(False).once()
+
+        # Act
+        async with spy as tx:
+            assert tx is spy
+            assert await tx.commit() == "committed"
+
+        # Assert
+        assert real.entered
+        assert real.exited
+        spy.verify()
+
+        # Arrange: unhooked passthrough with separate resource
+        token = object()
+        spy_res = DeclarativeSpy(RealAsyncUoW(resource=token))
+        async with spy_res as res:
+            assert res is token
+
+    def test_sync_iterator_passthrough_and_observation(self) -> None:
+        # Arrange: unhooked passthrough
+        spy_plain = DeclarativeSpy(RealSyncIterator([1, 2]))
+        assert list(spy_plain) == [1, 2]
+
+        # Arrange: hooked __next__ intercepts through self-returning __iter__
+        spy = DeclarativeSpy(RealSyncIterator([10, 20]))
+        spy.observe(RealSyncIterator.__next__).returns(10).returns(20).raises(
+            StopIteration
+        ).times(3)
+
+        # Act
+        items = list(spy)
+
+        # Assert
+        assert items == [10, 20]
+        spy.verify()
+
+    async def test_async_iterator_passthrough_and_observation(self) -> None:
+        # Arrange: unhooked passthrough
+        spy_plain = DeclarativeSpy(RealAsyncIterator(["a", "b"]))
+        assert [x async for x in spy_plain] == ["a", "b"]
+
+        # Arrange: hooked __anext__ intercepts through self-returning __aiter__
+        spy = DeclarativeSpy(RealAsyncIterator(["x", "y"]))
+        spy.observe(RealAsyncIterator.__anext__).returns("x").returns("y").raises(
+            StopAsyncIteration
+        ).times(3)
+
+        # Act
+        items = [x async for x in spy]
+
+        # Assert
+        assert items == ["x", "y"]
+        spy.verify()
+
+    def test_sync_callable_passthrough_strict_and_observation(self) -> None:
+        # Arrange: non-strict passthrough
+        spy = DeclarativeSpy(RealSyncCallable())
+        assert spy(5) == 10
+
+        # Arrange: strict mode rejects unhooked __call__
+        strict_spy = DeclarativeSpy(RealSyncCallable(), strict=True)
+        with pytest.raises(UnregisteredCallError, match="__call__"):
+            strict_spy(5)
+
+        # Arrange: hooked observation for return and raise
+        spy.observe(RealSyncCallable.__call__, 3).returns(6).once()
+        spy.observe(RealSyncCallable.__call__, -1).raises(
+            ValueError, match="negative"
+        ).once()
+
+        # Act & Assert
+        assert spy(3) == 6
+        with pytest.raises(ValueError, match="negative"):
+            spy(-1)
+        spy.verify()
+
+    async def test_async_callable_passthrough_strict_and_observation(self) -> None:
+        # Arrange: non-strict passthrough
+        spy = DeclarativeSpy(RealAsyncCallable())
+        assert await spy(5) == 10
+
+        # Arrange: strict mode rejects unhooked __call__
+        strict_spy = DeclarativeSpy(RealAsyncCallable(), strict=True)
+        with pytest.raises(UnregisteredCallError, match="__call__"):
+            await strict_spy(5)
+
+        # Arrange: hooked observation for return and raise
+        spy.observe(RealAsyncCallable.__call__, 4).returns(8).once()
+        spy.observe(RealAsyncCallable.__call__, -2).raises(
+            ValueError, match="negative"
+        ).once()
+
+        # Act & Assert
+        assert await spy(4) == 8
+        with pytest.raises(ValueError, match="negative"):
+            await spy(-2)
+        spy.verify()
+
+    async def test_standalone_async_function_spy(self) -> None:
+        # Arrange
+        async def double(x: int) -> int:
+            return x * 2
+
+        spy = DeclarativeSpy(double)
+        spy.observe("__call__", 6).returns(12).once()
+
+        # Act
+        result = await spy(6)
+
+        # Assert
+        assert result == 12
+        spy.verify()
+
+    def test_standalone_sync_function_spy(self) -> None:
+        # Arrange
+        def double(x: int) -> int:
+            return x * 2
+
+        spy = DeclarativeSpy(double)
+        spy.observe("__call__", 6).returns(12).once()
+
+        # Act
+        result = spy(6)
+
+        # Assert
+        assert result == 12
+        spy.verify()
+
+    def test_sync_cm_exception_suppression_and_enter_failure(self) -> None:
+        # Arrange: body raises, __exit__ suppresses it
+        real = RealSyncUoW(suppress=True)
+        spy = DeclarativeSpy(real)
+        spy.observe(RealSyncUoW.__enter__).returns(real).once()
+        spy.observe(RealSyncUoW.__exit__, ValueError, Anything(), Anything()).returns(
+            True
+        ).once()
+
+        # Act
+        with spy:
+            raise ValueError("suppressed")
+
+        # Assert
+        assert real.entered
+        assert real.exited
+        spy.verify()
+
+        # Arrange: __enter__ raises
+        class FailingSyncUoW(RealSyncUoW):
+            def __enter__(self) -> object:
+                raise RuntimeError("enter failed")
+
+        failing_spy = DeclarativeSpy(FailingSyncUoW())
+        failing_spy.observe(FailingSyncUoW.__enter__).raises(
+            RuntimeError, match="enter failed"
+        ).once()
+
+        # Act & Assert
+        with pytest.raises(RuntimeError, match="enter failed"), failing_spy:
+            pass  # pragma: no cover
+        failing_spy.verify()
+
+    async def test_async_cm_exception_suppression_and_enter_failure(self) -> None:
+        # Arrange: body raises, __aexit__ suppresses it
+        real = RealAsyncUoW(suppress=True)
+        spy = DeclarativeSpy(real)
+        spy.observe(RealAsyncUoW.__aenter__).returns(real).once()
+        spy.observe(RealAsyncUoW.__aexit__, ValueError, Anything(), Anything()).returns(
+            True
+        ).once()
+
+        # Act
+        async with spy:
+            raise ValueError("suppressed")
+
+        # Assert
+        assert real.entered
+        assert real.exited
+        spy.verify()
+
+        # Arrange: __aenter__ raises
+        class FailingAsyncUoW(RealAsyncUoW):
+            async def __aenter__(self) -> object:
+                raise RuntimeError("aenter failed")
+
+        failing_spy = DeclarativeSpy(FailingAsyncUoW())
+        failing_spy.observe(FailingAsyncUoW.__aenter__).raises(
+            RuntimeError, match="aenter failed"
+        ).once()
+
+        # Act & Assert
+        with pytest.raises(RuntimeError, match="aenter failed"):
+            async with failing_spy:
+                pass  # pragma: no cover
+        failing_spy.verify()
+
+    def test_strict_mode_allows_unhooked_cm_and_iterator_dunders(self) -> None:
+        # Arrange
+        uow_spy = DeclarativeSpy(RealSyncUoW(), strict=True)
+        iter_spy = DeclarativeSpy(RealSyncIterator([1, 2]), strict=True)
+
+        # Act & Assert
+        with uow_spy as tx:
+            assert tx is uow_spy
+
+        assert list(iter_spy) == [1, 2]
+
+    def test_non_protocol_object_rejects_protocol_operations_and_observe(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+
+        # Act & Assert
+        with pytest.raises(AttributeError):
+            spy.observe("__call__")
+
+        with pytest.raises(TypeError), spy:  # type: ignore[attr-defined]
+            pass
+
+        with pytest.raises(TypeError):
+            iter(spy)  # type: ignore[call-overload]
+
+        with pytest.raises(TypeError):
+            spy()  # type: ignore[operator]
+
+    def test_descriptor_staticmethod_classmethod_and_partial_dunders(self) -> None:
+        # Arrange: @staticmethod __call__
+        class StaticCallable:
+            @staticmethod
+            def __call__(x: int) -> int:
+                return x * 3
+
+        static_spy = DeclarativeSpy(StaticCallable())
+        static_spy.observe("__call__", 4).returns(12).once()
+
+        # Arrange: non-descriptor callable object as __call__
+        class Adder:
+            def __call__(self, x: int) -> int:
+                return x + 10
+
+        class CallableAttrClass:
+            __call__ = Adder()
+
+        attr_spy = DeclarativeSpy(CallableAttrClass())
+        attr_spy.observe("__call__", 5).returns(15).once()
+
+        # Arrange: standalone functools.partial
+        partial_spy = DeclarativeSpy(partial(lambda a, b: a + b, 10))
+        partial_spy.observe("__call__", 5).returns(15).once()
+
+        # Arrange: custom descriptor as __call__
+        class CallableDescriptor:
+            def __get__(self, obj: object, objtype: type | None = None) -> object:
+                if obj is None:
+                    return self
+
+                return lambda x: x + 100
+
+        class DescriptorCallable:
+            __call__ = CallableDescriptor()
+
+        descr_spy = DeclarativeSpy(DescriptorCallable())
+        descr_spy.observe("__call__", 7).returns(107).once()
+
+        # Arrange: @staticmethod and @classmethod context managers
+        class StaticCM:
+            @staticmethod
+            def __enter__() -> str:
+                return "static-entered"
+
+            @staticmethod
+            def __exit__(
+                exc_type: type[BaseException] | None,
+                exc_val: BaseException | None,
+                exc_tb: TracebackType | None,
+            ) -> bool:
+                return False
+
+        class ClassMethodCM:
+            @classmethod
+            def __enter__(cls) -> str:
+                return cls.__name__
+
+            @classmethod
+            def __exit__(
+                cls,
+                exc_type: type[BaseException] | None,
+                exc_val: BaseException | None,
+                exc_tb: TracebackType | None,
+            ) -> bool:
+                return False
+
+        static_cm_spy = DeclarativeSpy(StaticCM())
+        static_cm_spy.observe("__enter__").returns("static-entered").once()
+        static_cm_spy.observe("__exit__", None, None, None).returns(False).once()
+
+        cls_cm_spy = DeclarativeSpy(ClassMethodCM())
+        cls_cm_spy.observe("__enter__").returns("ClassMethodCM").once()
+        cls_cm_spy.observe("__exit__", None, None, None).returns(False).once()
+
+        # Act & Assert
+        assert static_spy(4) == 12
+        assert attr_spy(5) == 15
+        assert partial_spy(5) == 15
+        assert descr_spy(7) == 107
+
+        with static_cm_spy as val:
+            assert val == "static-entered"
+
+        with cls_cm_spy as val:
+            assert val == "ClassMethodCM"
+
+        static_spy.verify()
+        attr_spy.verify()
+        partial_spy.verify()
+        descr_spy.verify()
+        static_cm_spy.verify()
+        cls_cm_spy.verify()
+
+    def test_instance_dict_dunders_do_not_leak_to_spy_protocols(self) -> None:
+        # Arrange
+        ns = SimpleNamespace(__enter__=lambda: 1, __exit__=lambda *a: False)
+        spy = DeclarativeSpy(ns)
+
+        # Assert
+        assert not isinstance(spy, AbstractContextManager)
+        with pytest.raises(TypeError), spy:  # type: ignore[attr-defined]
+            pass
+
+    async def test_instance_shadowed_call_does_not_fool_sync_async_dispatch(
+        self,
+    ) -> None:
+        # Arrange: async callable with sync attribute shadowing __call__ on instance
+        async_obj = RealAsyncCallable()
+        async_obj.__dict__["__call__"] = lambda x: x + 999
+        async_spy = DeclarativeSpy(async_obj)
+        async_spy.observe("__call__", 3).returns(6).once()
+
+        # Arrange: sync callable with async attribute shadowing __call__ on instance
+        async def decoy(x: int) -> int:
+            return x + 999
+
+        sync_obj = RealSyncCallable()
+        sync_obj.__dict__["__call__"] = decoy
+        sync_spy = DeclarativeSpy(sync_obj)
+        sync_spy.observe("__call__", 3).returns(6).once()
+
+        # Act & Assert
+        assert await async_spy(3) == 6
+        assert sync_spy(3) == 6
+        async_spy.verify()
+        sync_spy.verify()
+
+    async def test_non_descriptor_async_callable_attribute_on_spy(self) -> None:
+        # Arrange
+        class AsyncAdder:
+            async def __call__(self, x: int) -> int:
+                return x + 50
+
+        class Holder:
+            __call__ = AsyncAdder()
+
+        spy = DeclarativeSpy(Holder())
+        spy.observe("__call__", 7).returns(57).once()
+
+        # Act
+        result = await spy(7)
+
+        # Assert
+        assert result == 57
+        spy.verify()
+
+    def test_str_dunder_passthrough_and_hooked_observation(self) -> None:
+        # Arrange
+        class Order:
+            def __str__(self) -> str:
+                return "order-42"
+
+        spy = DeclarativeSpy(Order())
+
+        # Assert: unhooked str() delegates to wrapped object
+        assert str(spy) == "order-42"
+        assert repr(spy).startswith("DeclarativeSpy(obj=")
+
+        # Arrange: hooked __str__
+        spy.observe("__str__").returns("order-42").once()
+
+        # Act & Assert
+        assert str(spy) == "order-42"
         spy.verify()

@@ -4,8 +4,9 @@ import inspect
 import re
 from dataclasses import dataclass
 from functools import wraps
-from typing import TYPE_CHECKING, Generic, final, overload
+from typing import TYPE_CHECKING, Generic, cast, final, overload
 
+from dmock._dunder import ProtocolBindings, ProtocolProxyBuilder
 from dmock._exceptions import (
     BlockedCallError,
     ConfigurationError,
@@ -30,6 +31,7 @@ from dmock._types import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
+    from types import TracebackType
     from typing import Any, Concatenate, Never, Self
 
     from dmock._interaction import Expectation, Observation
@@ -130,7 +132,24 @@ class DeclarativeSpy(Generic[T], _Base):
     @overload
     def __new__(cls, obj: T, /, *, strict: bool = False) -> Self: ...
     def __new__(cls, obj: T | type[T], /, *, strict: bool = False) -> Self:
-        return object.__new__(cls)
+        if isinstance(obj, type):
+            return object.__new__(cls)
+
+        target_cls = ProtocolProxyBuilder.build(
+            cls,
+            obj,
+            ProtocolBindings(
+                sync_cm=(cls.__enter, cls.__exit),
+                async_cm=(cls.__aenter, cls.__aexit),
+                sync_iterable=cls.__iter,
+                sync_iterator=cls.__next,
+                async_iterable=cls.__aiter,
+                async_iterator=cls.__anext,
+                sync_callable=cls.__call,
+                async_callable=cls.__acall,
+            ),
+        )
+        return object.__new__(target_cls)
 
     def __init__(self, obj: T, /, *, strict: bool = False) -> None:
         if isinstance(obj, type):
@@ -142,6 +161,14 @@ class DeclarativeSpy(Generic[T], _Base):
         self.__hooked: set[str] = set()
         self.__calls: list[RecordedCall] = []
         SpyRegistry.add(self)
+
+    @property
+    def __class__(self) -> type[Any]:
+        obj = self.__dict__.get("_DeclarativeSpy__obj")
+        if obj is None:
+            return type(self)
+
+        return obj.__class__
 
     # -- Public DSL --
 
@@ -378,6 +405,107 @@ class DeclarativeSpy(Generic[T], _Base):
         # NOTE: should be unreachable as long as observe raises on a non-callable
         return attr  # pragma: no cover
 
+    # -- Protocol dunder implementations (bound onto type(self) by __new__) --
+
+    def __enter(self) -> object:
+        result = self.__call_sync_dunder("__enter__")
+        return self if result is self.__obj else result
+
+    def __exit(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> object:
+        return self.__call_sync_dunder("__exit__", exc_type, exc_val, exc_tb)
+
+    async def __aenter(self) -> object:
+        result = await self.__call_async_dunder("__aenter__")
+        return self if result is self.__obj else result
+
+    async def __aexit(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> object:
+        return await self.__call_async_dunder("__aexit__", exc_type, exc_val, exc_tb)
+
+    def __iter(self) -> object:
+        result = self.__call_sync_dunder("__iter__")
+        return self if result is self.__obj else result
+
+    def __next(self) -> object:
+        return self.__call_sync_dunder("__next__")
+
+    def __aiter(self) -> object:
+        result = self.__call_sync_dunder("__aiter__")
+        return self if result is self.__obj else result
+
+    async def __anext(self) -> object:
+        return await self.__call_async_dunder("__anext__")
+
+    def __call(self, *args: object, **kwargs: object) -> object:
+        if "__call__" not in self.__hooked and self.__strict:
+            raise UnregisteredCallError("__call__", self.__calls)
+
+        return self.__call_sync_dunder("__call__", *args, **kwargs)
+
+    async def __acall(self, *args: object, **kwargs: object) -> object:
+        if "__call__" not in self.__hooked and self.__strict:
+            raise UnregisteredCallError("__call__", self.__calls)
+
+        return await self.__call_async_dunder("__call__", *args, **kwargs)
+
+    def __bind_dunder(self, name: str, /) -> Callable[..., Any]:
+        obj_type = type(self.__obj)
+        raw = inspect.getattr_static(obj_type, name)
+        getter = getattr(raw, "__get__", None)
+        if callable(getter):
+            return cast("Callable[..., Any]", getter(self.__obj, obj_type))
+
+        return cast("Callable[..., Any]", raw)
+
+    def __call_sync_dunder(
+        self,
+        name: str,
+        /,
+        *args: object,
+        **kwargs: object,
+    ) -> object:
+        method = self.__bind_dunder(name)
+        if name not in self.__hooked:
+            return method(*args, **kwargs)
+
+        try:
+            result = method(*args, **kwargs)
+        except BaseException as exc:
+            self.__dispatch(name, exc, True, args, kwargs)
+            raise
+        else:
+            self.__dispatch(name, result, False, args, kwargs)
+            return result
+
+    async def __call_async_dunder(
+        self,
+        name: str,
+        /,
+        *args: object,
+        **kwargs: object,
+    ) -> object:
+        method = self.__bind_dunder(name)
+        if name not in self.__hooked:
+            return await method(*args, **kwargs)
+
+        try:
+            result = await method(*args, **kwargs)
+        except BaseException as exc:
+            self.__dispatch(name, exc, True, args, kwargs)
+            raise
+        else:
+            self.__dispatch(name, result, False, args, kwargs)
+            return result
+
     # -- Internal dispatch --
 
     def __unhooked_attr(self, name: str, attr: Any) -> Any:
@@ -548,6 +676,9 @@ class DeclarativeSpy(Generic[T], _Base):
             return attr_name
 
         raise ConfigurationError(f"Cannot resolve a spec attribute name from {name!r}.")
+
+    def __str__(self) -> str:
+        return cast("str", self.__call_sync_dunder("__str__"))
 
     def __repr__(self) -> str:
         return f"DeclarativeSpy(obj={self.__obj!r})"

@@ -4,6 +4,7 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+- Add protocol dunder support (`__enter__`/`__exit__`, `__aenter__`/`__aexit__`, `__iter__`/`__next__`, `__aiter__`/`__anext__`, sync and async `__call__`) and `__class__` forwarding (`isinstance`, `callable`, and standard ABC fidelity) to `DeclarativeMock` and `DeclarativeSpy`, and dispatch hooked custom dunders in `DeclarativeMock.__getattr__` before dunder fallthrough.
 - Add `Either` (matches when exactly one argument matches; also via `^`) and `Neither` (matches when no argument matches) combinator matchers.
 - Add `OneItem` (matches a collection where exactly one item matches) and `NoItems` (matches a collection where no item matches) collection matchers.
 - Add `Transform(fn, expected)` matcher and composable `Map(fn)` pipeline builder (`.then(fn)` / `>>`, finalized with `.matches(expected)`).
