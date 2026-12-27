@@ -1267,7 +1267,7 @@ class TestObjectAttributeForms:
 
         # Act & Assert
         with pytest.raises(ConfigurationError, match="Cannot resolve"):
-            spy.observe(object())  # type: ignore[call-overload]
+            spy.observe(object())  # ty: ignore[no-matching-overload]
 
     def test_observe_callable_missing_from_object_raises_attribute_error(self) -> None:
         # Arrange

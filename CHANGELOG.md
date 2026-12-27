@@ -9,6 +9,7 @@ All notable changes to this project are documented in this file.
 - Add `Transform(fn, expected)` matcher and composable `Map(fn)` pipeline builder (`.then(fn)` / `>>`, finalized with `.matches(expected)`).
 - Add `PartialSequence(expected, *, contiguous=False)` (sequence containing expected items in order or consecutively), `PartialSet(expected)` (superset check), `SubsetOf(expected)` (subset check), and `When(condition, expected)` (short-circuiting guarded matcher).
 - Add `IsException(*exc_types, match=None)` matcher for matching exception instances by type and optional message regex.
+- Migrate static type checking from `mypy` / `pyright` to strict `ty`; align Ruff, pre-commit, CI (`main` only), and release checks (`poetry check --strict`).
 
 ## [0.5.2] - 2026-12-06
 

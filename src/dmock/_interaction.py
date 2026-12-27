@@ -11,8 +11,8 @@ from typing import (
 
 from dmock._exceptions import ConfigurationError, ExceededCallError
 from dmock._matchers import (
-    _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
-    _AnyKwargsSentinel,  # pyright: ignore[reportPrivateUsage]
+    _AnyArgsSentinel,
+    _AnyKwargsSentinel,
 )
 from dmock._protocols import P, R, T
 from dmock._types import (
@@ -1453,7 +1453,7 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         **kwargs: object,
     ) -> Expectation[T, ..., Any]: ...
 
-    def expect(  # pyright: ignore[reportIncompatibleMethodOverride]
+    def expect(
         self,
         name: str | Callable[..., object],
         /,
@@ -1561,7 +1561,7 @@ class Interaction(Expectation[T, P, R], Observation[T, P, R], Generic[T, P, R]):
         **kwargs: object,
     ) -> Observation[T, ..., Any]: ...
 
-    def observe(  # pyright: ignore[reportIncompatibleMethodOverride]
+    def observe(
         self,
         name: str | Callable[..., object],
         /,

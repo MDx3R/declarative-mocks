@@ -15,9 +15,11 @@ repos:
         args: ["--fix"]
       - id: ruff-format
 
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.20.2
+  - repo: local
     hooks:
-      - id: mypy
-        files: ^(src|tests)/
-        additional_dependencies: [pytest]
+      - id: ty
+        name: ty
+        entry: poetry run ty check
+        language: system
+        types: [python]
+        pass_filenames: false

@@ -85,8 +85,8 @@ from dmock import (
     When,
 )
 from dmock._matchers import (
-    _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
-    _AnyKwargsSentinel,  # pyright: ignore[reportPrivateUsage]
+    _AnyArgsSentinel,
+    _AnyKwargsSentinel,
 )
 
 
@@ -2812,7 +2812,7 @@ class TestWhen:
 class TestArgs:
     def test_is_abstract(self) -> None:
         with pytest.raises(TypeError):
-            Args(Anything)  # pyright: ignore[reportAbstractUsage]
+            Args(Anything)  # ty: ignore[abstract-class-instantiation]
 
 
 class TestMatcher:

@@ -91,7 +91,7 @@ Examples:
 if TYPE_CHECKING:
     from typing import Any
 
-    class _Base(Any):  # type: ignore[misc]
+    class _Base(Any):
         pass
 
 else:

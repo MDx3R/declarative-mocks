@@ -1008,7 +1008,7 @@ class TestPropertySupport:
 
         # Act & Assert
         with pytest.raises(ConfigurationError, match="Cannot resolve"):
-            mock.expect(object())  # type: ignore[call-overload]
+            mock.expect(object())  # ty: ignore[no-matching-overload]
 
     def test_multiple_properties_on_different_names(self) -> None:
         # Arrange

@@ -1,8 +1,0 @@
-{
-  "include": ["src", "tests"],
-  "typeCheckingMode": "strict",
-  "pythonVersion": "3.11",
-  "reportMissingTypeStubs": "warning",
-  "reportUnusedImport": "error",
-  "reportUnusedVariable": "error"
-}

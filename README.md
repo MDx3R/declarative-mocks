@@ -324,7 +324,7 @@ Other ideas belong in GitHub Issues.
 poetry install
 ruff check .
 ruff format --check .
-mypy src tests
+ty check
 pytest
 coverage run -m pytest
 coverage report

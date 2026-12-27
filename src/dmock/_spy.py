@@ -34,15 +34,15 @@ if TYPE_CHECKING:
 
     from dmock._interaction import Expectation, Observation
     from dmock._matchers import (
-        _AnyArgsSentinel,  # pyright: ignore[reportPrivateUsage]
-        _AnyKwargsSentinel,  # pyright: ignore[reportPrivateUsage]
+        _AnyArgsSentinel,
+        _AnyKwargsSentinel,
     )
     from dmock._protocols import P, R
     from dmock._types import (
         Outcome,
     )
 
-    class _Base(Any):  # type: ignore[misc]
+    class _Base(Any):
         pass
 
 else:

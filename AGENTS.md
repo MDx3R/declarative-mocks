@@ -26,13 +26,7 @@ Run from the repository root (prefer `poetry run` if the venv is not active):
 ```bash
 ruff check .
 ruff format --check .
-mypy src tests
-```
-
-Pyright / Pylance uses [pyrightconfig.json](pyrightconfig.json). CLI (if installed):
-
-```bash
-pyright
+ty check
 ```
 
 ## Tests
@@ -69,7 +63,7 @@ Update SPEC/REFERENCE when user-visible behavior or the public DSL changes.
 2. For non-trivial work: plan first (Cursor Plan mode or equivalent), then implement.
 3. Implement with strict typing; keep public API consistent with SPEC/REFERENCE.
 4. Add or update tests alongside code changes.
-5. Before considering work done: `ruff check`, `ruff format` (or format check), `mypy src tests`, Pyright clean, `pytest` (and coverage when relevant).
+5. Before considering work done: `ruff check`, `ruff format` (or format check), `ty check`, `pytest` (and coverage when relevant).
 6. Commit only after checks pass (or document intentional exceptions).
 
 ## Do not
@@ -81,5 +75,5 @@ Update SPEC/REFERENCE when user-visible behavior or the public DSL changes.
 ## Code style
 
 - **Formatter / linter:** Ruff (includes isort-like import sorting).
-- **Types:** mypy strict + Pyright strict; package is typed (`py.typed`).
+- **Types:** `ty` strict; package is typed (`py.typed`).
 - **Docstrings:** Google convention when documenting is required.
