@@ -59,7 +59,7 @@ class _ObservationLookup(Generic[T]):
     rejected: tuple[Observation[T, ..., object], ...]
 
 
-_RESERVED_DSL_NAMES: frozenset[str] = frozenset({"observe", "verify"})
+_RESERVED_DSL_NAMES: frozenset[str] = frozenset({"observe", "unobserve", "verify"})
 
 
 class SpyMediator(Generic[T], Mediator[T]):
@@ -88,8 +88,9 @@ class DeclarativeSpy(Generic[T], _Base):
     while their arguments, call counts, ordering, and results or exceptions are
     checked against the declared expectations.
 
-    The names ``observe`` and ``verify`` are reserved: attempting to register
-    an observation for either raises :class:`~dmock.ConfigurationError`.
+    The names ``observe``, ``unobserve``, and ``verify`` are reserved:
+    attempting to register or unregister an observation for any of them raises
+    :class:`~dmock.ConfigurationError`.
 
     Args:
         obj: Live object instance to wrap (not a class). Positional-only.
@@ -332,6 +333,78 @@ class DeclarativeSpy(Generic[T], _Base):
         self.__observations.append(exp)
         self.__hooked.add(resolved)
         return exp
+
+    @overload
+    def unobserve(self, name: None = None, /) -> Self: ...
+
+    @overload
+    def unobserve(self, name: Callable[Concatenate[T, P], object], /) -> Self: ...
+
+    @overload
+    def unobserve(self, name: str, /) -> Self: ...
+
+    def unobserve(self, name: str | Callable[..., object] | None = None, /) -> Self:
+        """Remove registered observations for `name`, or all observations when omitted.
+
+        Useful when a shared test fixture registers default observations on a
+        spy and a specific test needs to drop or replace them.
+
+        Args:
+            name: Callable attribute name as a string, an unbound
+                method/callable from the wrapped object's class, or ``None``
+                to clear all observations. Positional-only.
+
+        Returns:
+            ``self`` for chaining.
+
+        Raises:
+            AttributeError: If `name` is not on the wrapped object.
+            ConfigurationError: If `name` is a reserved DSL name, is not
+                callable, has no registered observation, or cannot be resolved.
+
+        Examples:
+            >>> from dmock import DeclarativeSpy
+            >>> class Service:
+            ...     def fetch(self, key: str) -> str:
+            ...         return key.upper()
+            >>> spy = DeclarativeSpy(Service())
+            >>> _ = spy.observe(Service.fetch, "a").returns("A").once()
+            >>> _ = spy.unobserve(Service.fetch)
+            >>> spy.verify()
+            >>> _ = spy.observe(Service.fetch, "b").returns("B").once()
+            >>> _ = spy.unobserve()
+            >>> spy.verify()
+        """
+        if name is None:
+            self.__observations.clear()
+            self.__hooked.clear()
+            return self
+
+        resolved = self.__spec_attribute_name(name)
+        if resolved in _RESERVED_DSL_NAMES:
+            raise ConfigurationError(
+                f"Cannot unregister observation for reserved DSL name {resolved!r}."
+            )
+
+        attr = getattr(self.__obj, resolved)  # spec validation
+        if not callable(attr):
+            raise ConfigurationError(
+                f"Cannot unregister observation for non-callable attribute "
+                f"'{resolved}' of {type(self.__obj).__name__!r} "
+                f"(got {type(attr).__name__}: {attr!r})"
+            )
+
+        if resolved not in self.__hooked:
+            raise ConfigurationError(
+                f"Cannot unregister observation for {resolved!r}: "
+                "an observation is not registered for this name."
+            )
+
+        self.__observations = [
+            obs for obs in self.__observations if obs.method_name != resolved
+        ]
+        self.__hooked.remove(resolved)
+        return self
 
     def verify(self) -> None:
         """Verify that every registered observation meets its quantifier.

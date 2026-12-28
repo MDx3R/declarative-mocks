@@ -17,7 +17,7 @@ Every spec method call must be preceded by a matching `expect()` registration; c
 
 Async methods on the spec are detected automatically: `expect()` and all outcomes (`returns`, `raises`, `runs`, quantifiers) work identically for async methods. The caller must `await` the call. The installed wrapper is a nested `async def`, so `inspect.iscoroutinefunction(mock.async_method)` is true on every supported Python (3.11-3.15).
 
-The names `expect`, `property`, and `verify` are reserved for the DSL. Attempting to register an expectation or property for any of them raises `ConfigurationError` (the real attribute would otherwise be shadowed by the DSL method).
+The names `expect`, `unexpect`, `property`, and `verify` are reserved for the DSL. Attempting to register or unregister an expectation or property for any of them raises `ConfigurationError` (the real attribute would otherwise be shadowed by the DSL method).
 
 **Usage sketch:**
 
@@ -36,7 +36,7 @@ Constructs a pass-through spy wrapping a live object instance `obj` (positional-
 
 By default (`strict=False`), unhooked attributes and methods delegate directly to `obj`. With `strict=True`, accessing an unhooked callable attribute or calling an unhooked `__call__` raises `UnexpectedCallError`, while non-callable data and other dunder attributes still delegate. Methods registered via `observe()` still execute on `obj` (sync or async), while their arguments, call counts, ordering, and return values or raised exceptions are checked against the declared observations. Calling a hooked method with arguments that match no non-exhausted observation raises `UnexpectedCallError`. See [Protocol dunders and `isinstance`](#protocol-dunders-and-isinstance) for context managers, iterables/iterators, callables, and `isinstance` forwarding.
 
-The names `observe` and `verify` are reserved for the DSL. Attempting to register an observation for either raises `ConfigurationError`.
+The names `observe`, `unobserve`, and `verify` are reserved for the DSL. Attempting to register or unregister an observation for any of them raises `ConfigurationError`.
 
 **Usage sketch:**
 
@@ -118,6 +118,19 @@ mock.expect(MyService.process_order, 123).returns("processed")
 mock.expect("process_order", order_id=123).returns("processed")
 ```
 
+### `mock.unexpect(name=None, /)`
+
+Removes all registered expectations for attribute `name` (a string or unbound method/callable from the spec class), or clears all expectations when `name` is omitted / `None` (keeping property stubs intact), and returns `self` for chaining. Useful when a shared test fixture registers default expectations that an individual test needs to clear or replace.
+
+When `name` is provided, raises `AttributeError` if `name` is not on the spec, or `ConfigurationError` if `name` is a reserved DSL name, has a property stub registered, has no registered expectation, or cannot be resolved.
+
+**Examples:**
+
+```python
+mock.unexpect(MyService.process_order).expect(MyService.process_order, 123).returns("override").once()
+mock.unexpect()  # clears all expectations
+```
+
 ### `… .returns(value, /, *, repeat=1)`
 
 Declares a return value for the next matching call. Returns a single Python object; tuples are returned as tuples without unpacking. `repeat` appends that outcome once per count (default 1). `repeat` less than 1 raises `ConfigurationError`.
@@ -149,6 +162,19 @@ A method lets a type checker check `*args`/`**kwargs` and `.returns` / `.raises`
 > **Note:** As with `mock.expect(...)`, use the string form (`spy.observe("method", ...)`) for `@staticmethod` / `@classmethod` attributes, and place `ANY_KWARGS` immediately after a method reference (`spy.observe(MyService.fetch, ANY_KWARGS, "a")`).
 
 Raises `AttributeError` if `name` is not on the wrapped object. Raises `ConfigurationError` if `name` is not callable or cannot be resolved. Returns an `Observation` for chaining checks and quantifiers.
+
+### `spy.unobserve(name=None, /)`
+
+Removes all registered observations for callable attribute `name` (a string or unbound method/callable from the wrapped object's class), or clears all observations when `name` is omitted / `None`, and returns `self` for chaining.
+
+When `name` is provided, raises `AttributeError` if `name` is not on the wrapped object, or `ConfigurationError` if `name` is a reserved DSL name, is not callable, has no registered observation, or cannot be resolved.
+
+**Examples:**
+
+```python
+spy.unobserve(MyService.process_order).observe(MyService.process_order, 123).returns("order-123").once()
+spy.unobserve()  # clears all observations
+```
 
 ### `… .returns(value, /, *, condition=None, repeat=1)`
 

@@ -961,6 +961,19 @@ class TestPropertySupport:
         # Assert
         assert result == 99
 
+    def test_property_can_be_overwritten_with_new_value(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+        mock.property("value", 1)
+        mock.property("value", 2)
+
+        # Act
+        result = mock.value
+
+        # Assert
+        assert result == 2
+        mock.verify()
+
     def test_verify_passes_with_only_properties(self) -> None:
         # Arrange
         mock = DeclarativeMock(MyService)
@@ -2246,3 +2259,142 @@ class TestCallableProtocols:
         # Assert
         assert result == "kw-ok"
         handler.verify()
+
+
+# ---------------------------------------------------------------------------
+# Unregistering expectations (unexpect)
+# ---------------------------------------------------------------------------
+
+
+class TestUnexpect:
+    def test_unexpect_by_string_removes_expectations_and_unhooks(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+        mock.expect("do_something").returns("first").once()
+        mock.expect("do_something").returns("second").once()
+
+        # Act
+        returned = mock.unexpect("do_something")
+
+        # Assert
+        assert returned is mock
+        mock.verify()
+        with pytest.raises(UnregisteredCallError, match="do_something"):
+            mock.do_something()
+
+    def test_unexpect_by_method_reference_and_re_expect(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+        mock.expect(MyService.process_order, 1).returns("old").once()
+
+        # Act
+        mock.unexpect(MyService.process_order).expect(
+            MyService.process_order, 1
+        ).returns("new").once()
+
+        # Assert
+        assert mock.process_order(1) == "new"
+        mock.verify()
+
+    def test_unexpect_leaves_other_method_expectations_intact(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+        mock.expect(MyService.do_something).returns("ignored").once()
+        mock.expect(MyService.process_order, 7).returns("kept").once()
+
+        # Act
+        mock.unexpect(MyService.do_something)
+
+        # Assert
+        assert mock.process_order(7) == "kept"
+        mock.verify()
+
+    def test_unexpect_allows_registering_property_afterward(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+        mock.expect("do_something").returns("ok").once()
+
+        # Act
+        mock.unexpect("do_something")
+        mock.property("do_something", "stub")
+
+        # Assert
+        assert mock.do_something == "stub"
+        mock.verify()
+
+    def test_unexpect_protocol_dunder_restores_passthrough(self) -> None:
+        # Arrange
+        resource = DeclarativeMock(SyncUnitOfWork)
+        uow = DeclarativeMock(SyncUnitOfWork)
+        uow.expect(SyncUnitOfWork.__enter__).returns(resource).once()
+
+        # Act
+        uow.unexpect(SyncUnitOfWork.__enter__)
+
+        # Assert
+        with uow as tx:
+            assert tx is uow
+
+        uow.verify()
+
+    @pytest.mark.parametrize("name", ["expect", "unexpect", "property", "verify"])
+    def test_unexpect_reserved_dsl_name_raises_configuration_error(
+        self, name: str
+    ) -> None:
+        # Arrange
+        class WithReserved:
+            def expect(self) -> None: ...
+            def unexpect(self) -> None: ...
+            def property(self) -> None: ...
+            def verify(self) -> None: ...
+
+        mock = DeclarativeMock(WithReserved)
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match=name):
+            mock.unexpect(name)
+
+    def test_unexpect_nonspec_name_raises_attribute_error(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+
+        # Act & Assert
+        with pytest.raises(AttributeError):
+            mock.unexpect("nonexistent")
+
+    def test_unexpect_on_property_stub_raises_configuration_error(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+        mock.property("value", 1)
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="property stub"):
+            mock.unexpect("value")
+
+    def test_unexpect_when_not_registered_raises_configuration_error(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="not registered"):
+            mock.unexpect(MyService.do_something)
+
+    def test_unexpect_none_clears_all_expectations_and_keeps_properties(self) -> None:
+        # Arrange
+        mock = DeclarativeMock(MyService)
+        mock.property("value", 42)
+        mock.expect(MyService.do_something).returns("a").once()
+        mock.expect(MyService.process_order, 1).returns("b").once()
+
+        # Act
+        returned = mock.unexpect()
+
+        # Assert
+        assert returned is mock
+        assert mock.value == 42
+        mock.verify()
+        with pytest.raises(UnregisteredCallError, match="do_something"):
+            mock.do_something()
+
+        with pytest.raises(UnregisteredCallError, match="process_order"):
+            mock.process_order(1)

@@ -58,7 +58,9 @@ class _ExpectationLookup(Generic[T]):
     rejected: tuple[Expectation[T, ..., object], ...]
 
 
-_RESERVED_DSL_NAMES: frozenset[str] = frozenset({"expect", "property", "verify"})
+_RESERVED_DSL_NAMES: frozenset[str] = frozenset(
+    {"expect", "unexpect", "property", "verify"}
+)
 
 
 class MockMediator(Generic[T], Mediator[T]):
@@ -83,9 +85,9 @@ class DeclarativeMock(Generic[T], _Base):
     """Whitelist proxy over ``unittest.mock.Mock`` with a fluent expectation DSL.
 
     Every spec method must be registered with :meth:`expect` before it is
-    called. The names ``expect``, ``property``, and ``verify`` are
-    reserved: attempting to register an expectation or property
-    for any of them raises :class:`~dmock.ConfigurationError`.
+    called. The names ``expect``, ``unexpect``, ``property``, and ``verify``
+    are reserved: attempting to register or unregister an expectation or
+    property for any of them raises :class:`~dmock.ConfigurationError`.
 
     Args:
         spec: Class or protocol whose attributes are allowed. Positional-only.
@@ -330,6 +332,79 @@ class DeclarativeMock(Generic[T], _Base):
         self.__expectations.append(exp)
         self.__hooked.add(resolved)
         return exp
+
+    @overload
+    def unexpect(self, name: None = None, /) -> Self: ...
+
+    @overload
+    def unexpect(self, name: Callable[Concatenate[T, P], object], /) -> Self: ...
+
+    @overload
+    def unexpect(self, name: str, /) -> Self: ...
+
+    def unexpect(self, name: str | Callable[..., object] | None = None, /) -> Self:
+        """Remove registered expectations for `name`, or all expectations when omitted.
+
+        Useful when a shared test fixture registers default expectations on a
+        mock and a specific test needs to drop or replace them. Property stubs
+        registered via :meth:`property` are kept intact.
+
+        Args:
+            name: Attribute name as a string, an unbound method/callable from
+                the spec class, or ``None`` to clear all expectations.
+                Positional-only.
+
+        Returns:
+            ``self`` for chaining.
+
+        Raises:
+            AttributeError: If `name` is not on the spec.
+            ConfigurationError: If `name` is a reserved DSL name, has a
+                property stub registered, has no registered expectation, or
+                cannot be resolved.
+
+        Examples:
+            >>> from dmock import DeclarativeMock
+            >>> class Service:
+            ...     def fetch(self, key: str) -> str: ...
+            >>> mock = DeclarativeMock(Service)
+            >>> _ = mock.expect(Service.fetch, "a").returns("A").once()
+            >>> _ = mock.unexpect(Service.fetch)
+            >>> mock.verify()
+            >>> _ = mock.expect(Service.fetch, "b").returns("B").once()
+            >>> _ = mock.unexpect()
+            >>> mock.verify()
+        """
+        if name is None:
+            self.__expectations.clear()
+            self.__hooked.clear()
+            return self
+
+        resolved = self.__spec_attribute_name(name)
+        if resolved in _RESERVED_DSL_NAMES:
+            raise ConfigurationError(
+                f"Cannot unregister expectation for reserved DSL name {resolved!r}."
+            )
+
+        self.__validate_spec_attr(resolved)
+        if resolved in self.__properties:
+            raise ConfigurationError(
+                f"Cannot unregister expectation for {resolved!r}: "
+                "a property stub is registered for this name. "
+                "Set a new value for the property directly."
+            )
+
+        if resolved not in self.__hooked:
+            raise ConfigurationError(
+                f"Cannot unregister expectation for {resolved!r}: "
+                "an expectation is not registered for this name."
+            )
+
+        self.__expectations = [
+            exp for exp in self.__expectations if exp.method_name != resolved
+        ]
+        self.__hooked.remove(resolved)
+        return self
 
     @overload
     def property(self, name: PropertyOf[T, R], value: R, /) -> None: ...

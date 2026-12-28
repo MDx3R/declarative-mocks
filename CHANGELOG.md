@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+- Add `DeclarativeMock.unexpect(name=None, /)` and `DeclarativeSpy.unobserve(name=None, /)` to remove registered expectations/observations for a specific attribute or clear all of them, returning `self` for chaining.
+
 ## [0.5.3] - 2026-12-27
 
 - Add protocol dunder support (`__enter__`/`__exit__`, `__aenter__`/`__aexit__`, `__iter__`/`__next__`, `__aiter__`/`__anext__`, sync and async `__call__`) and `__class__` forwarding (`isinstance`, `callable`, and standard ABC fidelity) to `DeclarativeMock` and `DeclarativeSpy`, and dispatch hooked custom dunders in `DeclarativeMock.__getattr__` before dunder fallthrough.

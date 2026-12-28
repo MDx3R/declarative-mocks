@@ -2401,3 +2401,125 @@ class TestSpyProtocols:
         # Act & Assert
         assert str(spy) == "order-42"
         spy.verify()
+
+
+# ---------------------------------------------------------------------------
+# Unregistering observations (unobserve)
+# ---------------------------------------------------------------------------
+
+
+class TestUnobserve:
+    def test_unobserve_by_string_removes_observations_and_restores_passthrough(
+        self,
+    ) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe("process_order", 1).returns("ok").once()
+        spy.observe("process_order", 2).returns("ok").once()
+
+        # Act
+        returned = spy.unobserve("process_order")
+
+        # Assert
+        assert returned is spy
+        spy.verify()
+        assert spy.process_order(99) == "ok"
+
+    def test_unobserve_by_method_reference_and_re_observe(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe(MyService.process_order, 1).returns("wrong").once()
+
+        # Act
+        spy.unobserve(MyService.process_order).observe(
+            MyService.process_order, 1
+        ).returns("ok").once()
+
+        # Assert
+        assert spy.process_order(1) == "ok"
+        spy.verify()
+
+    def test_unobserve_leaves_other_method_observations_intact(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe(MyService.do_something).returns("ignored").once()
+        spy.observe(MyService.process_order, 7).returns("ok").once()
+
+        # Act
+        spy.unobserve(MyService.do_something)
+
+        # Assert
+        assert spy.process_order(7) == "ok"
+        spy.verify()
+
+    def test_unobserve_none_clears_all_observations(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+        spy.observe(MyService.do_something).returns("a").once()
+        spy.observe(MyService.process_order, 1).returns("b").once()
+
+        # Act
+        returned = spy.unobserve()
+
+        # Assert
+        assert returned is spy
+        spy.verify()
+        assert spy.process_order(99) == "ok"
+
+    def test_unobserve_in_strict_mode_blocks_subsequent_calls(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService(), strict=True)
+        spy.observe(MyService.do_something).returns("real").once()
+
+        # Act
+        spy.unobserve(MyService.do_something)
+
+        # Assert
+        spy.verify()
+        with pytest.raises(UnregisteredCallError, match="do_something"):
+            spy.do_something()
+
+    @pytest.mark.parametrize("name", ["observe", "unobserve", "verify"])
+    def test_unobserve_reserved_dsl_name_raises_configuration_error(
+        self, name: str
+    ) -> None:
+        # Arrange
+        class WithReserved:
+            def observe(self) -> None:
+                pass
+
+            def unobserve(self) -> None:
+                pass
+
+            def verify(self) -> None:
+                pass
+
+        spy = DeclarativeSpy(WithReserved())
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match=name):
+            spy.unobserve(name)
+
+    def test_unobserve_nonspec_name_raises_attribute_error(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+
+        # Act & Assert
+        with pytest.raises(AttributeError):
+            spy.unobserve("nonexistent")
+
+    def test_unobserve_non_callable_attribute_raises_configuration_error(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="non-callable"):
+            spy.unobserve("value")
+
+    def test_unobserve_when_not_registered_raises_configuration_error(self) -> None:
+        # Arrange
+        spy = DeclarativeSpy(MyService())
+
+        # Act & Assert
+        with pytest.raises(ConfigurationError, match="not registered"):
+            spy.unobserve(MyService.do_something)
