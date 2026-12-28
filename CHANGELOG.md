@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [0.5.4] - 2026-12-28
 
 - Add `DeclarativeMock.unexpect(name=None, /)` and `DeclarativeSpy.unobserve(name=None, /)` to remove registered expectations/observations for a specific attribute or clear all of them, returning `self` for chaining.
 
